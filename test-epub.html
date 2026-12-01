@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="lv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<title>Folio – EPUB tests</title>
+</head>
+<body class="reader">
+<header class="bar"><a class="back" href="index.html">‹ Sākums</a><h1 id="title">EPUB (R2)</h1><span style="min-width:44px"></span></header>
+<main>
+  <div class="reader-tools">
+    <nav class="tabs">
+      <a href="test-epub.html?engine=foliate" data-engine="foliate">foliate-js</a>
+      <a href="test-epub.html?engine=epubjs" data-engine="epubjs">epub.js</a>
+    </nav>
+    <button id="font-dec" aria-label="Mazāks burts">A−</button>
+    <button id="font-inc" aria-label="Lielāks burts">A+</button>
+    <label class="btn" for="pick">Atvērt…</label>
+    <input id="pick" type="file" accept=".epub,application/epub+zip" hidden>
+    <button id="toggle-notes">Piezīmes (<span id="ncount">0</span>)</button>
+  </div>
+  <div class="muted" id="status" style="padding:0 12px 4px">Izvēlies .epub failu</div>
+  <div id="viewer"></div>
+  <div id="notes-panel" hidden><ul class="list" id="notes"></ul></div>
+</main>
+<button id="sel-btn" type="button">✎ Piezīme</button>
+<script type="module" src="js/epub-common.js"></script>
+</body>
+</html>

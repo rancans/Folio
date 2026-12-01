@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="lv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<title>Folio – audio tests</title>
+</head>
+<body>
+<header class="bar"><a class="back" href="index.html">‹ Sākums</a><h1>Audio (R1, R3)</h1><span style="min-width:44px"></span></header>
+<main>
+  <h2>Atskaņotājs</h2>
+  <div class="card">
+    <div id="now" style="font-weight:600">Nekas nav izvēlēts</div>
+    <div class="muted" id="now-sub"></div>
+    <input id="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Pozīcija">
+    <div class="time"><span id="elapsed">00:00:00</span><span id="remaining">-00:00:00</span></div>
+    <div class="row" style="justify-content:space-between">
+      <button id="prev" aria-label="Iepriekšējais">⏮</button>
+      <button id="back15" aria-label="Atpakaļ 15 s">−15</button>
+      <button id="play" class="primary" style="min-width:88px">▶︎</button>
+      <button id="fwd30" aria-label="Uz priekšu 30 s">+30</button>
+      <button id="next" aria-label="Nākamais">⏭</button>
+    </div>
+    <div class="row"><label for="rate" class="grow">Ātrums</label>
+      <select id="rate"></select></div>
+    <button id="note" class="primary big">✎ Piezīme</button>
+  </div>
+  <audio id="audio" preload="metadata" playsinline></audio>
+
+  <h2>Pievienot audio failus</h2>
+  <div class="card">
+    <input id="pick" type="file" multiple accept=".mp3,.m4a,.m4b,.aac,.mp4,.wav">
+    <div class="row"><label><input type="checkbox" id="noaccept"> bez failu filtra (ja .m4b ir pelēks)</label></div>
+    <progress id="prog" max="1" value="0" hidden></progress>
+    <div class="muted" id="prog-text"></div>
+  </div>
+
+  <h2>Saglabātie faili (atskaņošanas saraksts)</h2>
+  <ul class="list" id="files"><li class="muted">—</li></ul>
+
+  <h2>Krātuve</h2>
+  <div class="card">
+    <div id="storage" class="muted">…</div>
+    <div class="row"><button id="persist">Pieprasīt pastāvīgu krātuvi</button><button id="refresh">Atjaunot</button></div>
+  </div>
+
+  <h2>Piezīmes</h2>
+  <ul class="list" id="notes"><li class="muted">—</li></ul>
+
+  <h2>Notikumu žurnāls</h2>
+  <div class="row"><button id="copylog">Kopēt žurnālu</button><button id="clearlog" class="danger">Notīrīt</button></div>
+  <pre class="log" id="log"></pre>
+</main>
+<script type="module" src="js/audio.js"></script>
+</body>
+</html>

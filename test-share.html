@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="lv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<title>Folio – eksports</title>
+</head>
+<body>
+<header class="bar"><a class="back" href="index.html">‹ Sākums</a><h1>Eksports (R4, R5)</h1><span style="min-width:44px"></span></header>
+<main>
+  <h2>Atvēršanas saite (R5)</h2>
+  <div class="card">
+    <table class="kv" id="ctx"></table>
+  </div>
+
+  <h2>Markdown paraugs</h2>
+  <pre class="log" id="md"></pre>
+
+  <h2>Eksporta veidi (R4)</h2>
+  <div class="card">
+    <div class="row"><button id="share-md" class="primary">a) Kopīgot .md failu</button></div>
+    <div class="row"><button id="share-txt">b) Kopīgot .txt failu</button></div>
+    <div class="row"><button id="download">c) Lejupielādēt .md</button></div>
+    <div class="row"><button id="copy">d) Kopēt starpliktuvē</button></div>
+    <div class="row"><a id="obsidian" class="btn">e) Atvērt Obsidian (obsidian://new)</a></div>
+    <div class="muted" id="obs-len"></div>
+  </div>
+  <h2>Rezultāts</h2>
+  <pre class="log" id="result">—</pre>
+</main>
+<script type="module" src="js/share.js"></script>
+</body>
+</html>
