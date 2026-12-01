@@ -58,6 +58,7 @@ export function openSheet({ title = 'Piezīme', quote = '', text = '', placehold
     const done = v => {
       back.classList.remove('open'); sheet.classList.remove('open');
       $('#sheet-save').onclick = $('#sheet-cancel').onclick = back.onclick = null;
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
       ta.blur();
       resolve(v);
     };

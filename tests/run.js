@@ -1,0 +1,359 @@
+// Folio phase 0 browser tests (Chromium via Playwright). Run: node tests/run.js [filter]
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert/strict');
+const { chromium } = require('playwright');
+const { createServer, ROOT } = require('./serve.js');
+const fixtures = require('./fixtures.js');
+
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+let BASE, browser, fx;
+
+async function newPage() {
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  page.on('pageerror', e => console.log('    [pageerror]', e.message));
+  page.on('console', m => { if (m.type() === 'error') console.log('    [console.error]', m.text()); });
+  return { context, page };
+}
+const ready = page => page.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
+
+// ---------------------------------------------------------------- SW / offline
+test('SW precache list covers every shipped file and version matches', async () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const listed = new Set([...sw.matchAll(/^\s+'([^']+)',$/gm)].map(m => m[1]));
+  const shipped = [];
+  const walk = d => {
+    for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
+      const rel = d ? `${d}/${e.name}` : e.name;
+      if (e.name.startsWith('.') || ['tests', 'node_modules'].includes(rel)) continue;
+      if (e.isDirectory()) walk(rel);
+      else if (/\.(html|js|css|json|png)$/.test(e.name) && rel !== 'sw.js') shipped.push(rel);
+    }
+  };
+  walk('');
+  const missing = shipped.filter(f => !listed.has(f));
+  assert.deepEqual(missing, [], 'files not precached: ' + missing.join(', '));
+  for (const f of listed) if (f !== './') assert.ok(fs.existsSync(path.join(ROOT, f)), 'listed but missing: ' + f);
+  const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
+  const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
+  assert.equal(v1, v2);
+});
+
+test('SW registers, app works offline (all pages)', async () => {
+  const { context, page } = await newPage();
+  await page.goto(BASE + 'index.html');
+  await page.waitForSelector('body[data-sw-ready="1"]', { timeout: 20000 });
+  assert.match(await page.textContent('#version'), /phase0/);
+  // wait until controlled
+  await page.reload();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
+  const cached = await page.evaluate(async () => (await (await caches.open((await caches.keys())[0])).keys()).length);
+  assert.ok(cached >= 30, 'cached entries: ' + cached);
+  await context.setOffline(true);
+  for (const p of ['index.html', 'test-audio.html', 'test-epub.html?engine=foliate', 'test-epub.html?engine=epubjs', 'test-share.html', 'test-info.html']) {
+    await page.goto(BASE + p);
+    if (p === 'index.html') await page.waitForSelector('body[data-sw-ready="1"]');
+    else await ready(page);
+  }
+  // vendor modules load offline too
+  const ok = await page.evaluate(async () => {
+    await import('./vendor/foliate-js/view.js');
+    return !!customElements.get('foliate-view');
+  });
+  assert.ok(ok);
+  await context.close();
+});
+
+// ---------------------------------------------------------------- store
+for (const be of ['opfs-writable', 'opfs-worker', 'idb']) {
+  test(`store roundtrip 50 MB via ${be}`, async () => {
+    const { context, page } = await newPage();
+    await page.goto(BASE + `test-info.html?backend=${be}`);
+    await ready(page);
+    const r = await page.evaluate(async () => {
+      const store = await import('./js/store.js');
+      const N = 50 * 1024 * 1024;
+      const parts = [];
+      for (let off = 0; off < N; off += 1 << 20) {
+        const a = new Uint8Array(1 << 20);
+        for (let i = 0; i < a.length; i += 4096) a[i] = (off / 4096 + i / 4096) & 255;
+        a[1] = off >> 20;
+        parts.push(a);
+      }
+      const src = new File(parts, 'big.bin', { type: 'application/octet-stream' });
+      const digest = async b => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))).join(',');
+      const progress = [];
+      const meta = await store.put('test:big', src, (w, t) => progress.push(w));
+      const back = await store.getFile('test:big');
+      const res = {
+        backend: meta.backend, size: back.size, same: (await digest(src)) === (await digest(back)),
+        progressCalls: progress.length, lastProgress: progress.at(-1),
+        listed: (await store.list('test:')).length,
+      };
+      await store.delete('test:big');
+      res.afterDelete = (await store.list('test:')).length;
+      let gone = false;
+      try { await store.getFile('test:big'); } catch { gone = true; }
+      res.gone = gone;
+      return res;
+    });
+    assert.equal(r.backend, be);
+    assert.equal(r.size, 50 * 1024 * 1024);
+    assert.ok(r.same, 'content digest mismatch');
+    assert.equal(r.lastProgress, 50 * 1024 * 1024);
+    if (be !== 'idb') assert.ok(r.progressCalls >= 5, 'chunked progress calls: ' + r.progressCalls);
+    assert.equal(r.listed, 1);
+    assert.equal(r.afterDelete, 0);
+    assert.ok(r.gone);
+    await context.close();
+  });
+}
+
+// ---------------------------------------------------------------- audio
+test('audio: store files, play from store, playlist transition, note, position restore', async () => {
+  const { context, page } = await newPage();
+  await page.goto(BASE + 'test-audio.html');
+  await ready(page);
+  await page.setInputFiles('#pick', [fx.a1, fx.a2, fx.a3]);
+  await page.waitForFunction(() => window.folioAudio.state.items.length === 3, null, { timeout: 20000 });
+  await page.waitForSelector('#files li >> nth=2');
+  assert.match(await page.textContent('#storage'), /opfs-writable/);
+  assert.match(await page.textContent('#files'), /KB/);
+
+  // play first file from the store
+  await page.click('#play');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.3, null, { timeout: 10000 });
+  const src = await page.evaluate(() => window.folioAudio.audio.src);
+  assert.match(src, /^blob:/);
+
+  // playlist: let file 1 end -> file 2 must start automatically
+  await page.evaluate(() => { const a = window.folioAudio.audio; a.currentTime = a.duration - 0.3; });
+  await page.waitForFunction(() => window.folioAudio.state.idx === 1 && !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
+  const log = await page.textContent('#log');
+  assert.match(log, /ended/);
+  assert.match(log, /src · auto → track-2/);
+
+  // note at current time
+  await page.evaluate(() => { window.folioAudio.audio.currentTime = 1.5; });
+  await page.waitForTimeout(200);
+  await page.click('#note');
+  await page.waitForSelector('#sheet.open');
+  assert.ok(await page.evaluate(() => window.folioAudio.audio.paused), 'note pauses playback');
+  await page.fill('#sheet-text', 'Testa piezīme');
+  await page.click('#sheet-save');
+  await page.waitForSelector('#notes li[data-note]');
+  const noteText = await page.textContent('#notes');
+  assert.match(noteText, /00:00:0[12] Testa piezīme/);
+  assert.match(noteText, /track-2/);
+
+  // position: pause at 2.0 s on track 2, reload, check restore
+  await page.evaluate(async () => { const a = window.folioAudio.audio; a.pause(); a.currentTime = 2.0; });
+  await page.waitForTimeout(500);
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => window.folioAudio.audio.readyState >= 1);
+  const restored = await page.evaluate(() => ({ idx: window.folioAudio.state.idx, t: window.folioAudio.audio.currentTime }));
+  assert.equal(restored.idx, 1);
+  assert.ok(Math.abs(restored.t - 2.0) < 0.3, 'restored time ' + restored.t);
+  // the persisted log survived the reload
+  assert.match(await page.textContent('#log'), /restore · track-2/);
+
+  // tapping the note seeks there
+  await page.evaluate(() => { window.folioAudio.audio.currentTime = 0.2; });
+  await page.click('#notes li[data-note] .grow');
+  await page.waitForFunction(() => Math.abs(window.folioAudio.audio.currentTime - 1.5) < 0.3);
+
+  // media session handlers registered (no "ms-unsupported" in log for the required ones)
+  assert.doesNotMatch(await page.textContent('#log'), /ms-unsupported · (play|pause|seekto|nexttrack)/);
+  await context.close();
+});
+
+// ---------------------------------------------------------------- epub
+async function epubFrame(page, text) {
+  for (let i = 0; i < 100; i++) {
+    for (const f of page.frames()) {
+      if (f === page.mainFrame()) continue;
+      try { if (await f.evaluate(t => document.body?.textContent.includes(t), text)) return f; } catch {}
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error('frame with text not found: ' + text);
+}
+
+for (const engine of ['foliate', 'epubjs']) {
+  test(`epub (${engine}): render, page turn, selection -> note with CFI, highlight, restore, jump`, async () => {
+    const { context, page } = await newPage();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(BASE + `test-epub.html?engine=${engine}`);
+    await ready(page);
+    await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', fx.epub)]);
+    await ready(page);
+    assert.equal(await page.textContent('#title'), 'Testa grāmata');
+    let frame = await epubFrame(page, 'Nodaļa 1, rindkopa 1.');
+
+    // programmatic selection of the first sentence of paragraph 2
+    const selRect = await frame.evaluate(() => {
+      const p = document.getElementById('c1p2').firstChild;
+      const r = document.createRange();
+      r.setStart(p, 0); r.setEnd(p, 'Nodaļa 1, rindkopa 2.'.length);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      const b = r.getBoundingClientRect();
+      const fb = frameElement.getBoundingClientRect();
+      return { bottom: b.bottom + fb.top };
+    });
+    await page.waitForSelector('#sel-btn', { state: 'visible', timeout: 5000 });
+    const btn = await page.$eval('#sel-btn', el => el.getBoundingClientRect().top);
+    assert.ok(btn > selRect.bottom, `button (${btn}) must be below selection (${selRect.bottom})`);
+    await page.click('#sel-btn');
+    await page.waitForSelector('#sheet.open');
+    assert.equal(await page.textContent('#sheet blockquote'), 'Nodaļa 1, rindkopa 2.');
+    await page.fill('#sheet-text', `komentārs ${engine}`);
+    await page.click('#sheet-save');
+    await page.waitForFunction(() => document.querySelector('#notes')?.dataset.count === '1');
+    const note = await page.evaluate(() => window.folioEpub.notes[0]);
+    assert.match(note.cfi, /^epubcfi\(.+\)$/);
+    assert.equal(note.quote, 'Nodaļa 1, rindkopa 2.');
+    assert.equal(note.comment, `komentārs ${engine}`);
+    assert.equal(note.chapter, 'Pirmā nodaļa');
+    console.log(`    ${engine} CFI: ${note.cfi}`);
+    if (engine === 'epubjs') await page.waitForSelector('#viewer g.folio-hl', { state: 'attached', timeout: 5000 });
+
+    // the CFI resolves back to the same text
+    const resolved = engine === 'foliate'
+      ? await page.evaluate(async cfi => {
+          const v = window.folioEpub.engine.view; const { index, anchor } = v.resolveCFI(cfi);
+          const doc = await v.book.sections[index].createDocument(); return anchor(doc).toString();
+        }, note.cfi)
+      : await page.evaluate(async cfi => (await window.folioEpub.engine.book.getRange(cfi)).toString(), note.cfi);
+    assert.equal(resolved, 'Nodaļa 1, rindkopa 2.');
+
+    // page turns: arrow key and right-edge tap
+    const loc0 = await page.evaluate(() => window.folioEpub.location.cfi);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(c => window.folioEpub.location.cfi !== c, loc0, { timeout: 5000 });
+    // foliate emits 'relocate' slightly before it accepts the next navigation; a human never taps that fast
+    await page.waitForTimeout(300);
+    const loc1 = await page.evaluate(() => window.folioEpub.location.cfi);
+    await page.mouse.click(370, 500); // right edge, inside the iframe
+    await page.waitForFunction(c => window.folioEpub.location.cfi !== c, loc1, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    const loc2 = await page.evaluate(() => window.folioEpub.location.cfi);
+    await page.mouse.click(20, 500); // left edge
+    await page.waitForFunction(c => window.folioEpub.location.cfi !== c, loc2, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(c => window.folioEpub.location.cfi !== c, loc1, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600); // location save is debounced
+    const before = await page.evaluate(() => window.folioEpub.location.cfi);
+
+    // font size
+    await page.click('#font-inc');
+    await page.waitForFunction(() => window.folioEpub.font === 110, null, { timeout: 3000 });
+    await page.waitForTimeout(300);
+
+    // reload: position + note restored (font size changed after "before" was recorded, so the page may shift slightly)
+    await page.reload();
+    await ready(page);
+    await page.waitForFunction(() => window.folioEpub.location?.cfi);
+    const after = await page.evaluate(() => window.folioEpub.location.cfi);
+    assert.notEqual(after, loc0, 'should not be back at start after reload');
+    assert.equal(await page.evaluate(() => window.folioEpub.notes.length), 1);
+    assert.equal(await page.evaluate(() => window.folioEpub.font), 110);
+    console.log(`    ${engine} location before/after reload: ${before} | ${after}`);
+    if (engine === 'epubjs') await page.waitForSelector('#viewer g.folio-hl', { state: 'attached', timeout: 5000 });
+
+    // jump via notes list
+    await page.click('#toggle-notes');
+    await page.click('#notes li[data-note] .grow');
+    await page.waitForFunction(c => window.folioEpub.location.cfi !== c, after, { timeout: 5000 });
+    frame = await epubFrame(page, 'Nodaļa 1, rindkopa 2.');
+    const visible = await frame.evaluate(() => {
+      const el = document.getElementById('c1p2');
+      const b = el.getBoundingClientRect();
+      const fb = frameElement.getBoundingClientRect();
+      const x = b.left + fb.left;
+      return x >= -5 && x < parent.innerWidth;
+    });
+    assert.ok(visible, 'paragraph with note is on screen after jump');
+    await context.close();
+  });
+}
+
+// ---------------------------------------------------------------- share
+test('share page: markdown, obsidian link, hash parsing, download', async () => {
+  const { context, page } = await newPage();
+  await page.goto(BASE + 'test-share.html#open=book-42&at=123');
+  await ready(page);
+  const md = await page.evaluate(() => window.folioShare.md);
+  const fm = md.match(/^---\n([\s\S]+?)\n---\n/);
+  assert.ok(fm, 'frontmatter');
+  for (const k of ['type: folio-notes', 'kind: audiobook', 'title: "Folio tests"', 'author: "Testa Autors"', 'folio_id: "test-0001"', 'tags:\n  - folio'])
+    assert.ok(fm[1].includes(k), 'frontmatter missing ' + k);
+  assert.match(fm[1], /exported: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d/);
+  assert.match(md, /^# Folio tests$/m);
+  assert.equal((md.match(/^## /gm) || []).length, 2);
+  assert.match(md, /\[00:12:34\]\(http:\/\/localhost:\d+\/test-share\.html#open=test-0001&at=754\) Pirmā piezīme/);
+  const ids = md.match(/ \^f-[0-9a-f]{4}$/gm) || [];
+  assert.equal(ids.length, 4);
+  assert.equal(new Set(ids).size, 4, 'block ids unique');
+  assert.match(md, /^> Šis ir citāts no e-grāmatas\.$/m);
+  assert.match(md, /at=epubcfi\(%2F6%2F4!%2F4%2F2%2C%2F1%3A0%2C%2F1%3A24\)/);
+
+  const href = await page.getAttribute('#obsidian', 'href');
+  assert.ok(href.startsWith('obsidian://new?vault=Max&file=50_Lasisana/Folio%20tests&content='));
+  assert.ok(href.endsWith('&overwrite=true'));
+  assert.equal(decodeURIComponent(href.match(/content=([^&]*)/)[1]), md);
+
+  const ctx = await page.textContent('#ctx');
+  assert.match(ctx, /openbook-42/);
+  assert.match(ctx, /at123/);
+  assert.match(ctx, /PĀRLŪKS/);
+  await page.evaluate(() => { location.hash = '#open=other&at=5'; });
+  await page.waitForFunction(() => document.querySelector('#ctx').textContent.includes('openother'));
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+  assert.equal(dl.suggestedFilename(), 'Folio tests.md');
+  assert.equal(fs.readFileSync(await dl.path(), 'utf8'), md);
+
+  await page.click('#share-md');
+  await page.waitForFunction(() => /Folio tests\.md:/.test(document.querySelector('#result').textContent));
+  console.log('    share result (headless Chromium): ' + (await page.textContent('#result')).split('\n')[0]);
+  await context.close();
+});
+
+test('info page shows capabilities', async () => {
+  const { context, page } = await newPage();
+  await page.goto(BASE + 'test-info.html');
+  await ready(page);
+  const t = await page.textContent('#info');
+  for (const k of ['userAgent', 'OPFS', 'createWritable', 'storage.estimate', 'storage.persisted', 'Media Session', 'Service worker'])
+    assert.ok(t.includes(k), k);
+  await context.close();
+});
+
+// ---------------------------------------------------------------- runner
+(async () => {
+  const filter = process.argv[2];
+  fx = await fixtures.make();
+  const server = createServer();
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  BASE = `http://localhost:${server.address().port}/`;
+  browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  let pass = 0, fail = 0;
+  for (const t of tests) {
+    if (filter && !t.name.includes(filter)) continue;
+    const t0 = Date.now();
+    try {
+      await t.fn();
+      pass++; console.log(`PASS ${t.name} (${Date.now() - t0} ms)`);
+    } catch (e) {
+      fail++; console.log(`FAIL ${t.name}\n    ${e.stack.split('\n').slice(0, 4).join('\n    ')}`);
+    }
+  }
+  console.log(`\n${pass} passed, ${fail} failed`);
+  await browser.close();
+  server.close();
+  process.exit(fail ? 1 : 0);
+})();

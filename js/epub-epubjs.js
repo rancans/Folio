@@ -43,9 +43,9 @@ export async function open(container, file, opts) {
     return { x: b.left, y: b.top };
   };
 
-  rendition.hooks.content.register((contents, view) => {
+  rendition.hooks.content.register(contents => {
     const doc = contents.document, win = contents.window;
-    const href = view?.section?.href || contents.section?.href || '';
+    const href = book.spine.get(contents.sectionIndex)?.href || '';
     let t;
     doc.addEventListener('selectionchange', () => {
       clearTimeout(t);

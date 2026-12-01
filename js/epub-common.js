@@ -97,11 +97,13 @@ function onTap(x) {
   else if (x > w * 0.7) state.engine?.next();
 }
 function onKey(e) {
-  if (e.target?.closest?.('textarea, input')) return;
+  if ($('#sheet')?.classList.contains('open')) return;
   if (e.key === 'ArrowLeft') { e.preventDefault(); state.engine?.prev(); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); state.engine?.next(); }
 }
 document.addEventListener('keydown', onKey);
+// clicks on the reader outside the book iframe (margins/gaps) – clicks inside the iframe are handled by the engine
+$('#viewer').addEventListener('click', e => onTap(e.clientX));
 
 let relocTimer;
 function onRelocate({ cfi, chapter, fraction }) {
