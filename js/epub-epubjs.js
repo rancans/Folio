@@ -18,7 +18,6 @@ export async function open(container, file, opts) {
 
   const book = window.ePub(await file.arrayBuffer());
   await book.ready;
-  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
   const rendition = book.renderTo(container, {
     width: '100%', height: '100%', flow: 'paginated', spread: 'auto', minSpreadWidth: 900,
     // Default sandbox is "allow-same-origin" only. Without allow-scripts WebKit does not run our event
@@ -27,8 +26,11 @@ export async function open(container, file, opts) {
     // Book scripts are still blocked: the srcdoc iframe inherits the page's CSP (script-src 'self').
     allowScriptedContent: true,
   });
+  // Light book theme in both app themes. (0.0.1/0.0.2 forced white text in dark mode while the iframe stayed
+  // white – white text on a white page, which looked like an empty book.)
   rendition.themes.default({
-    body: { color: dark ? '#FFFFFF !important' : '#000000', 'line-height': '1.45', padding: '0 8px !important' },
+    html: { 'color-scheme': 'light', background: '#FFFFFF' },
+    body: { color: '#000000', 'line-height': '1.45', padding: '0 8px !important' },
     '::selection': { background: 'rgba(0,122,255,.3)' },
   });
   rendition.themes.fontSize((opts.font || 100) + '%');

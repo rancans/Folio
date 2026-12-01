@@ -152,6 +152,200 @@ ${ps.slice(3).join('')}</body></html>`);
   return out;
 }
 
+// Calibre/retail-style EPUB 2: titlepage.xhtml with an SVG-wrapped cover image (100% x 100%, viewBox),
+// NCX toc, external stylesheet with an embedded font, chapters with Calibre class names, OPF at the zip root,
+// and one dangling manifest item.
+function coverImage() {
+  const out = path.join(DIR, 'cover.jpeg');
+  if (!fs.existsSync(out)) {
+    try {
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=600x900:rate=1', '-frames:v', '1', out]);
+    } catch { return { data: png(600, 900), name: 'cover.png', type: 'image/png' }; }
+  }
+  return { data: fs.readFileSync(out), name: 'cover.jpeg', type: 'image/jpeg' };
+}
+const FONT = ['/usr/share/fonts/truetype/crosextra/Caladea-Regular.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf'].find(f => fs.existsSync(f));
+
+async function calibreStyleEpub() {
+  const out = path.join(DIR, 'calibre-style.epub');
+  if (fs.existsSync(out)) return out;
+  const cover = coverImage();
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml', `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+   <rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`);
+  zip.file('content.opf', `<?xml version='1.0' encoding='utf-8'?>
+<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uuid_id" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>Ignition Style Test</dc:title>
+    <dc:creator opf:role="aut">Test Author</dc:creator>
+    <dc:identifier id="uuid_id" opf:scheme="uuid">33333333-1234-4234-8234-123456789abc</dc:identifier>
+    <dc:language>en</dc:language>
+    <meta name="cover" content="cover"/>
+  </metadata>
+  <manifest>
+    <item href="images/missing-ornament.png" id="dangling" media-type="image/png"/>
+    <item href="${cover.name}" id="cover" media-type="${cover.type}"/>
+    <item href="titlepage.xhtml" id="titlepage" media-type="application/xhtml+xml"/>
+    <item href="text/part0001.html" id="html1" media-type="application/xhtml+xml"/>
+    <item href="text/part0002.html" id="html2" media-type="application/xhtml+xml"/>
+    <item href="stylesheet.css" id="css" media-type="text/css"/>
+    <item href="page_styles.css" id="page_css" media-type="text/css"/>
+    ${FONT ? '<item href="fonts/BookFont.ttf" id="font" media-type="application/x-font-truetype"/>' : ''}
+    <item href="toc.ncx" id="ncx" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="titlepage"/>
+    <itemref idref="html1"/>
+    <itemref idref="html2"/>
+  </spine>
+  <guide><reference href="titlepage.xhtml" title="Cover" type="cover"/></guide>
+</package>`);
+  zip.file('toc.ncx', `<?xml version='1.0' encoding='utf-8'?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="en">
+  <head><meta content="33333333-1234-4234-8234-123456789abc" name="dtb:uid"/><meta content="2" name="dtb:depth"/></head>
+  <docTitle><text>Ignition Style Test</text></docTitle>
+  <navMap>
+    <navPoint id="n1" playOrder="1"><navLabel><text>Chapter 1. How It Started</text></navLabel><content src="text/part0001.html"/></navPoint>
+    <navPoint id="n2" playOrder="2"><navLabel><text>Chapter 2. Peroxide</text></navLabel><content src="text/part0002.html"/></navPoint>
+  </navMap>
+</ncx>`);
+  zip.file('titlepage.xhtml', `<?xml version='1.0' encoding='utf-8'?>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+    <head>
+        <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
+        <meta name="calibre:cover" content="true"/>
+        <title>Cover</title>
+        <style type="text/css" title="override_css">
+            @page {padding: 0pt; margin:0pt}
+            body { text-align: center; padding:0pt; margin: 0pt; }
+        </style>
+    </head>
+    <body>
+        <div>
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="100%" height="100%" viewBox="0 0 600 900" preserveAspectRatio="none">
+                <image width="600" height="900" xlink:href="${cover.name}"/>
+            </svg>
+        </div>
+    </body>
+</html>`);
+  zip.file('stylesheet.css', `${FONT ? `@font-face { font-family: "BookFont"; src: url(fonts/BookFont.ttf); }` : ''}
+.calibre { display: block; font-family: "BookFont", serif; font-size: 1em; padding-left: 0; padding-right: 0; margin: 0 5pt; }
+.calibre1 { display: block; font-size: 1.5em; font-weight: bold; line-height: 1.2; margin: 0.83em 0; text-align: center; }
+.calibre2 { display: block; text-align: justify; text-indent: 1.5em; margin: 0; line-height: 1.3; }`);
+  zip.file('page_styles.css', '@page { margin-bottom: 5pt; margin-top: 5pt; }');
+  if (FONT) zip.file('fonts/BookFont.ttf', fs.readFileSync(FONT));
+  zip.file(cover.name, cover.data);
+  // note: images/missing-ornament.png is listed in the manifest but intentionally absent (happens in retail EPUBs)
+  const chap = (n, title) => `<?xml version='1.0' encoding='utf-8'?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>${title}</title><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
+  <link href="../stylesheet.css" rel="stylesheet" type="text/css"/><link href="../page_styles.css" rel="stylesheet" type="text/css"/></head>
+  <body class="calibre"><h1 class="calibre1" id="ch${n}">${title}</h1>
+  ${Array.from({ length: 25 }, (_, i) => `<p class="calibre2">Ch${n} paragraph ${i + 1}. Liquid propellants were tried in every combination imaginable; most of them burned, some of them exploded, and a few of them did both at the wrong time.</p>`).join('\n  ')}
+  </body></html>`;
+  zip.file('text/part0001.html', chap(1, 'Chapter 1. How It Started'));
+  zip.file('text/part0002.html', chap(2, 'Chapter 2. Peroxide'));
+  fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/epub+zip' }));
+  return out;
+}
+
+// Scanned-book style EPUBs: page images with an OCR text layer that the book's own CSS hides.
+function pageJpeg(name, color) {
+  const out = path.join(DIR, name);
+  if (!fs.existsSync(out)) {
+    try {
+      execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:size=600x900`, '-frames:v', '1', out]);
+    } catch { return { data: png(600, 900), type: 'image/png' }; }
+  }
+  return { data: fs.readFileSync(out), type: 'image/jpeg' };
+}
+
+function scanEpubBase(title, uuid, layoutMeta, items, spine) {
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml', `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`);
+  zip.file('OEBPS/content.opf', `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="id">urn:uuid:${uuid}</dc:identifier><dc:title>${title}</dc:title><dc:language>en</dc:language>
+    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>${layoutMeta}
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    ${items.map(([id, href, type]) => `<item id="${id}" href="${href}" media-type="${type}"/>`).join('\n    ')}
+  </manifest>
+  <spine>${spine.map(id => `<itemref idref="${id}"/>`).join('')}</spine>
+</package>`);
+  zip.file('OEBPS/nav.xhtml', xhtml('Contents', `<nav epub:type="toc"><ol>${spine.map((id, i) => `<li><a href="${items.find(x => x[0] === id)[1]}">Page ${i + 1}</a></li>`).join('')}</ol></nav>`));
+  return zip;
+}
+
+// (1) fixed layout: page JPG + absolutely positioned, invisible OCR text
+async function fxlOcrEpub() {
+  const out = path.join(DIR, 'fxl-ocr.epub');
+  if (fs.existsSync(out)) return out;
+  const pages = [1, 2];
+  const zip = scanEpubBase('FXL OCR Test', '44444444-1234-4234-8234-123456789abc',
+    '\n    <meta property="rendition:layout">pre-paginated</meta><meta property="rendition:spread">none</meta>',
+    pages.flatMap(n => [[`p${n}`, `page${n}.xhtml`, 'application/xhtml+xml'], [`img${n}`, `page${n}.jpg`, 'image/jpeg']]),
+    pages.map(n => `p${n}`));
+  for (const n of pages) {
+    zip.file(`OEBPS/page${n}.jpg`, pageJpeg(`scan${n}.jpg`, n === 1 ? 'khaki' : 'tan').data);
+    zip.file(`OEBPS/page${n}.xhtml`, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en">
+<head><meta charset="UTF-8"/><meta name="viewport" content="width=600, height=900"/><title>Page ${n}</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 600px; height: 900px; }
+  body { position: relative; }
+  img.page { position: absolute; left: 0; top: 0; width: 600px; height: 900px; }
+  .ocr { position: absolute; color: transparent; font-size: 22px; white-space: nowrap; }
+  .ocr2 { position: absolute; opacity: 0; font-size: 22px; white-space: nowrap; }
+</style></head>
+<body><img class="page" src="page${n}.jpg" alt=""/>
+<div class="ocr" id="t1" style="left:40px; top:60px">FXL hidden OCR line one page ${n}</div>
+<span class="ocr2" id="t2" style="left:40px; top:120px">FXL hidden OCR line two page ${n}</span>
+</body></html>`);
+  }
+  fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/epub+zip' }));
+  return out;
+}
+
+// (2) reflowable: each page is an <img> followed by OCR text hidden with the book's CSS in four ways
+async function reflowOcrEpub() {
+  const out = path.join(DIR, 'reflow-ocr.epub');
+  if (fs.existsSync(out)) return out;
+  const zip = scanEpubBase('Reflow OCR Test', '55555555-1234-4234-8234-123456789abc', '',
+    [['c1', 'chapter.xhtml', 'application/xhtml+xml'], ['css', 'ocr.css', 'text/css'], ['img1', 'page1.jpg', 'image/jpeg'], ['img2', 'wide.png', 'image/png']], ['c1']);
+  zip.file('OEBPS/page1.jpg', pageJpeg('scan1.jpg', 'khaki').data);
+  zip.file('OEBPS/wide.png', png(400, 200)); // an illustration, not a page scan
+  zip.file('OEBPS/ocr.css', `.pageimg { display: block; width: 100%; height: auto; }
+.pg { position: relative; }
+.ocr-none { display: none; }
+.ocr-vis { visibility: hidden; }
+.ocr-abs { position: absolute; left: 0; top: 0; opacity: 0; }
+.ocr-transparent { color: transparent; }`);
+  zip.file('OEBPS/chapter.xhtml', `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en">
+<head><meta charset="UTF-8"/><title>Scan</title><link rel="stylesheet" type="text/css" href="ocr.css"/></head>
+<body><p id="vis">Visible intro paragraph.</p>
+<div class="pg"><img class="pageimg" src="page1.jpg" alt="Picture #1"/><img id="wide" src="wide.png" alt="Picture #2"/>
+<p class="ocr-none" id="n1">OCR hidden with display none.</p>
+<p class="ocr-vis" id="v1">OCR hidden with visibility hidden.</p>
+<p class="ocr-abs" id="a1">OCR hidden with position absolute and opacity zero.</p>
+<p class="ocr-transparent" id="c1">OCR hidden with transparent colour.</p></div>
+</body></html>`);
+  fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/epub+zip' }));
+  return out;
+}
+
 async function make() {
   fs.mkdirSync(DIR, { recursive: true });
   return {
@@ -160,6 +354,9 @@ async function make() {
     a3: audio('track-3.mp3', 3, 880),
     epub: await epub(),
     gutenberg: await gutenbergStyleEpub(),
+    calibre: await calibreStyleEpub(),
+    fxlOcr: await fxlOcrEpub(),
+    reflowOcr: await reflowOcrEpub(),
   };
 }
 

@@ -11,7 +11,7 @@ python3 -m http.server 8080      # vai: node tests/serve.js 8080
 
 Service worker darbojas tikai uz `localhost` vai HTTPS. Uz iPhone vajag HTTPS (piem. GitHub Pages: `https://<lietotājs>.github.io/folio/`) – visi ceļi ir relatīvi.
 
-Testi (Chromium, Playwright): `node tests/run.js` (vai `node tests/run.js epub` – tikai atbilstošie). Testa faili (MP3, EPUB) tiek ģenerēti `tests/.fixtures/`.
+Testi (Chromium, Playwright): `node tests/run.js` (vai `node tests/run.js epub` – tikai atbilstošie). Testa faili (MP3, EPUB) tiek ģenerēti `tests/.fixtures/`. Tests ar īstu grāmatu izmanto `FOLIO_REAL_EPUB=/ceļš/uz/grāmatu.epub` un tiek izlaists, ja faila nav (grāmatu nekad nepievieno repozitorijam).
 
 Krātuves aizmuguri testēšanai var piespiest ar `?backend=opfs-writable|opfs-worker|idb` (piem. `test-audio.html?backend=idb`).
 
@@ -21,7 +21,7 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 
 - `index.html` – saites uz testiem, build versija, SW statuss.
 - `test-audio.html` – R1, R3: audio glabāšana OPFS, atskaņošana, Media Session, piezīmes, notikumu žurnāls.
-- `test-epub.html?engine=foliate|epubjs` – R2: divi EPUB dzinēji, iezīmēšana → piezīme ar CFI.
+- `test-epub.html?engine=foliate|epubjs` – R2: iezīmēšana → piezīme ar CFI. Izvēlētais dzinējs ir **foliate-js**; epub.js (cilne “epub.js ✕”) ir atmests un paliek tikai salīdzināšanai (izņems 1. fāzē). Galvenē redzama versija. Poga “🖼” (tikai foliate) slēpj Internet Archive lapu skenējumus (`alt="Picture #N"`, lapas formas attēli).
 - `test-share.html` – R4, R5: Markdown eksports un `#open=…&at=…` saites.
 - `test-info.html` – ierīces atbalsts (OPFS, createWritable, persist, Media Session, SW).
 

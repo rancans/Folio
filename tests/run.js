@@ -390,6 +390,173 @@ for (const engine of ['foliate', 'epubjs']) {
   });
 }
 
+
+// ---------------------------------------------------------------- 0.0.3: Calibre-style book, dark mode, OCR CSS, scans
+async function openIn(engine, book, extra = {}) {
+  const context = await browser.newContext({ ...IPHONE, ...extra });
+  const page = await context.newPage();
+  page.on('pageerror', e => console.log('    [pageerror]', e.message));
+  const csp = [];
+  page.on('console', m => { if (/Content Security Policy|Refused to/.test(m.text())) csp.push(m.text()); });
+  await page.goto(BASE + `test-epub.html?engine=${engine}`);
+  await ready(page);
+  await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', book)]);
+  await ready(page);
+  await page.waitForFunction(() => window.folioEpub.location?.cfi, null, { timeout: 20000 });
+  await page.waitForTimeout(500);
+  return { context, page, csp };
+}
+const bookFrames = page => page.frames().filter(f => f !== page.mainFrame());
+
+for (const engine of ['foliate', 'epubjs']) {
+  test(`calibre-style book (${engine}, dark mode): SVG cover renders and fits, readable text, paging without resize loop`, async () => {
+    const { context, page, csp } = await openIn(engine, fx.calibre, { colorScheme: 'dark' });
+    assert.match(await page.textContent('header [data-version]'), /0\.0\.3/);
+    const viewer = await page.$eval('#viewer', el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, bg: getComputedStyle(el).backgroundColor }; });
+    assert.equal(viewer.bg, 'rgb(255, 255, 255)', 'reader box matches the (light) book background');
+    let cover = null;
+    for (const f of bookFrames(page)) {
+      cover = await f.evaluate(async () => {
+        const im = document.querySelector('svg image');
+        if (!im) return null;
+        const href = im.getAttribute('xlink:href') || im.getAttribute('href');
+        const blob = await (await fetch(href)).blob();
+        const bmp = await createImageBitmap(blob).catch(() => null);
+        const r = document.querySelector('svg').getBoundingClientRect(), fr = frameElement.getBoundingClientRect();
+        return { type: blob.type, w: bmp?.width, top: r.top + fr.top, bottom: r.bottom + fr.top, h: r.height };
+      }).catch(() => null);
+      if (cover) break;
+    }
+    assert.ok(cover, 'cover svg found');
+    assert.equal(cover.type, 'image/jpeg', 'cover <image> points at the JPEG (epub.js used to substitute a CSS blob)');
+    assert.equal(cover.w, 600);
+    assert.ok(cover.h > 200, 'cover has height');
+    assert.ok(cover.top >= viewer.top - 1 && cover.bottom <= viewer.bottom + 1, `cover fits the reader (${JSON.stringify(cover)} vs ${JSON.stringify(viewer)})`);
+    await page.screenshot({ path: path.join(fixtures.DIR, `calibre-${engine}-cover.png`) });
+
+    if (engine === 'epubjs') await page.evaluate(() => { const r = window.folioEpub.engine.rendition; window.__rs = 0; const o = r.resize.bind(r); r.resize = (...a) => { window.__rs++; return o(...a); }; });
+    const cdp = await context.newCDPSession(page);
+    const vw = IPHONE.viewport.width, y = 450;
+    let c = await cfiNow(page);
+    await page.touchscreen.tap(vw - 15, y);
+    c = await expectTurn(page, c, 'cover -> chapter 1 (tap)');
+    assert.match(await page.evaluate(() => window.folioEpub.location.chapter), /Chapter 1/);
+    for (let i = 0; i < 4; i++) {
+      if (i % 2) await swipe(page, cdp, vw * 0.8, vw * 0.2, y); else await page.touchscreen.tap(vw - 15, y);
+      c = await expectTurn(page, c, `chapter 1 onward #${i + 1}`);
+    }
+    if (engine === 'epubjs') assert.equal(await page.evaluate(() => window.__rs), 0, 'no rendition.resize() during page turns');
+
+    // text is dark on light (dark-mode white-on-white regression)
+    let colors = null;
+    for (const f of bookFrames(page)) {
+      colors = await f.evaluate(() => {
+        const p = document.querySelector('p.calibre2'); if (!p) return null;
+        const bg = getComputedStyle(document.documentElement).backgroundColor, bodyBg = getComputedStyle(document.body).backgroundColor;
+        return { color: getComputedStyle(p).color, bg, bodyBg, scheme: getComputedStyle(document.documentElement).colorScheme };
+      }).catch(() => null);
+      if (colors) break;
+    }
+    assert.ok(colors, 'chapter text found');
+    const lum = c => { const [r, g, b] = c.match(/\d+/g).map(Number); return (r + g + b) / 3; };
+    assert.ok(lum(colors.color) < 100, 'text is dark: ' + JSON.stringify(colors));
+    for (const bg of [colors.bg, colors.bodyBg]) assert.ok(/rgba\(0, 0, 0, 0\)/.test(bg) || lum(bg) > 200, 'background light or transparent over white: ' + JSON.stringify(colors));
+    await page.screenshot({ path: path.join(fixtures.DIR, `calibre-${engine}-chapter.png`) });
+    assert.deepEqual(csp, [], 'no CSP violations');
+    await context.close();
+  });
+
+  test(`book CSS is honoured (${engine}): OCR layer hidden in reflowable and fixed-layout books`, async () => {
+    let { context, page } = await openIn(engine, fx.reflowOcr);
+    let st = null;
+    for (const f of bookFrames(page)) {
+      st = await f.evaluate(() => {
+        const g = id => document.getElementById(id); if (!g('n1')) return null;
+        const cs = id => getComputedStyle(g(id));
+        return { n1: cs('n1').display, v1: cs('v1').visibility, a1: [cs('a1').position, cs('a1').opacity], c1: cs('c1').color, vis: cs('vis').color, img: g('wide').naturalWidth };
+      }).catch(() => null);
+      if (st) break;
+    }
+    assert.deepEqual(st && { n1: st.n1, v1: st.v1, a1: st.a1, c1: st.c1 }, { n1: 'none', v1: 'hidden', a1: ['absolute', '0'], c1: 'rgba(0, 0, 0, 0)' });
+    assert.equal(st.img, 400, 'images load');
+    await context.close();
+
+    ({ context, page } = await openIn(engine, fx.fxlOcr));
+    if (engine === 'foliate') assert.ok(await page.evaluate(() => window.folioEpub.engine.view.isFixedLayout), 'foliate uses its fixed-layout renderer');
+    st = null;
+    for (const f of bookFrames(page)) {
+      st = await f.evaluate(() => {
+        const t1 = document.getElementById('t1'), t2 = document.getElementById('t2'), img = document.querySelector('img.page');
+        if (!t1) return null;
+        return { t1: [getComputedStyle(t1).position, getComputedStyle(t1).color], t2: [getComputedStyle(t2).position, getComputedStyle(t2).opacity], img: img.naturalWidth };
+      }).catch(() => null);
+      if (st) break;
+    }
+    assert.deepEqual(st, { t1: ['absolute', 'rgba(0, 0, 0, 0)'], t2: ['absolute', '0'], img: 600 });
+    await page.screenshot({ path: path.join(fixtures.DIR, `fxl-${engine}.png`) });
+    await context.close();
+  });
+}
+
+test('foliate: "hide page scans" toggle hides only page-like "Picture #N" images', async () => {
+  const { context, page } = await openIn('foliate', fx.reflowOcr);
+  assert.ok(await page.isVisible('#hide-scans'));
+  const frame = () => bookFrames(page).find(f => !f.isDetached());
+  const disp = () => frame().evaluate(() => ({ page: getComputedStyle(document.querySelector('.pageimg')).display, wide: getComputedStyle(document.getElementById('wide')).display }));
+  assert.deepEqual(await disp(), { page: 'block', wide: 'inline' });
+  await page.click('#hide-scans');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await disp(), { page: 'none', wide: 'inline' });
+  await page.reload(); await ready(page); await page.waitForTimeout(800);
+  assert.deepEqual(await disp(), { page: 'none', wide: 'inline' }, 'setting persists');
+  await page.click('#hide-scans');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await disp(), { page: 'block', wide: 'inline' });
+  await context.close();
+});
+
+// The owner's real book: local-only, never committed. Skipped when absent.
+const REAL_BOOK = process.env.FOLIO_REAL_EPUB || '/tmp/claude-0/-home-user/cea04d09-0eec-571a-a7e4-178eb640e75c/scratchpad/ignition/ignition.epub';
+test('real book (local only): foliate opens it and pages 20 times without stalls', async () => {
+  if (!fs.existsSync(REAL_BOOK)) { console.log('    SKIPPED: ' + REAL_BOOK + ' not present'); return 'skip'; }
+  const t0 = Date.now();
+  const { context, page, csp } = await openIn('foliate', REAL_BOOK);
+  console.log(`    open ${Date.now() - t0} ms (engine open ${await page.evaluate(() => window.folioEpub.openMs)} ms)`);
+  const cdp = await context.newCDPSession(page);
+  const vw = IPHONE.viewport.width;
+  let c = await cfiNow(page);
+  const times = [];
+  // Observed in emulation: turns made within ~1 s after entering this 600 KB / 253-image chapter can be lost
+  // (cause not pinned down; programmatic next() is fine). So we enter the chapter, let it settle, then page.
+  // A turn that is ignored is retried once after 1 s and counted; one that fails twice fails the test.
+  let ignored = 0;
+  await page.touchscreen.tap(vw - 15, 450);
+  c = await expectTurn(page, c, 'enter chapter');
+  const t1 = Date.now();
+  await page.waitForFunction(() => window.folioEpub.engine.view.renderer.getContents().every(({ doc }) => [...doc.images].every(i => i.complete)), null, { timeout: 30000 });
+  console.log(`    chapter images loaded ${Date.now() - t1} ms after entering`);
+  await page.waitForTimeout(500);
+  c = await cfiNow(page);
+  for (let i = 0; i < 20; i++) {
+    const st = Date.now();
+    const act = () => i % 3 === 2 ? swipe(page, cdp, vw * 0.8, vw * 0.2, 450) : page.touchscreen.tap(vw - 15, 450);
+    await act();
+    try { c = await expectTurn(page, c, `turn ${i + 1}`); }
+    catch { ignored++; await page.waitForTimeout(1000); await act(); c = await expectTurn(page, c, `turn ${i + 1} (retry)`); }
+    times.push(Date.now() - st - 400);
+  }
+  times.sort((a, b) => a - b);
+  console.log(`    turns: median ${times[10]} ms, max ${times[19]} ms (excluding the 400 ms settle wait); ignored first attempts: ${ignored}/20`);
+  await page.click('#hide-scans');
+  await page.waitForTimeout(1500);
+  const hidden = await bookFrames(page).at(-1).evaluate(() => [document.querySelectorAll('img[data-folio-scan]').length, document.images.length]);
+  console.log(`    hide scans: ${hidden[0]} of ${hidden[1]} images hidden`);
+  assert.ok(hidden[0] > 100 && hidden[0] < hidden[1]);
+  await page.click('#hide-scans');
+  assert.deepEqual(csp, []);
+  await context.close();
+});
+
 // ---------------------------------------------------------------- share
 test('share page: markdown, obsidian link, hash parsing, download', async () => {
   const { context, page } = await newPage();
@@ -450,18 +617,19 @@ test('info page shows capabilities', async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   BASE = `http://localhost:${server.address().port}/`;
   browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
-  let pass = 0, fail = 0;
+  let pass = 0, fail = 0, skip = 0;
   for (const t of tests) {
     if (filter && !t.name.includes(filter)) continue;
     const t0 = Date.now();
     try {
-      await t.fn();
+      const r = await t.fn();
+      if (r === 'skip') { skip++; console.log(`SKIP ${t.name}`); continue; }
       pass++; console.log(`PASS ${t.name} (${Date.now() - t0} ms)`);
     } catch (e) {
       fail++; console.log(`FAIL ${t.name}\n    ${e.stack.split('\n').slice(0, 4).join('\n    ')}`);
     }
   }
-  console.log(`\n${pass} passed, ${fail} failed`);
+  console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
   await browser.close();
   server.close();
   process.exit(fail ? 1 : 0);

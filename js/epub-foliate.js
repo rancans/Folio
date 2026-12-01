@@ -7,12 +7,12 @@ import { attachGestures } from './gestures.js';
 const css = pct => `
   @namespace epub "http://www.idpf.org/2007/ops";
   html {
-    color-scheme: light dark;
+    /* light book theme in both app themes; the reader box behind it is white too (no flashing) */
+    color-scheme: light;
     /* iOS text autosizing must not inflate text in the (very wide) paginated iframe */
     -webkit-text-size-adjust: none !important;
     text-size-adjust: none !important;
   }
-  @media (prefers-color-scheme: dark) { a:link { color: lightblue; } }
   body { font-size: ${pct}% !important; }
   p, li, blockquote, dd {
     line-height: 1.4;
@@ -33,6 +33,22 @@ const css = pct => `
   aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
 `;
 
+// Internet Archive abbyy2epub books contain a full-page scan (<img alt="Picture #N">) followed by the OCR text
+// of the same page. Optional: hide images that look like such page scans.
+const SCAN_ALT = /^Picture #\d+$/;
+const isPageScan = img => SCAN_ALT.test(img.getAttribute('alt') || '') && img.naturalWidth > 300
+  && img.naturalHeight / img.naturalWidth > 1.3;
+function applyHideScans(doc, on) {
+  for (const img of doc.querySelectorAll('img')) {
+    const apply = () => {
+      if (on && isPageScan(img)) { img.style.setProperty('display', 'none', 'important'); img.dataset.folioScan = ''; }
+      else if (!on && 'folioScan' in img.dataset) { img.style.removeProperty('display'); delete img.dataset.folioScan; }
+    };
+    if (img.complete && img.naturalWidth) apply();
+    else img.addEventListener('load', apply, { once: true });
+  }
+}
+
 const label = x => !x ? '' : typeof x === 'string' ? x : Object.values(x)[0] ?? '';
 
 export async function open(container, file, opts) {
@@ -42,8 +58,9 @@ export async function open(container, file, opts) {
   const { book } = view;
   const r = view.renderer;
   // upstream defaults for margin (48px), gap (7%), max-inline-size (720px), max-column-count (2; 1 in portrait)
-  r.setAttribute('flow', 'paginated');
-  r.setStyles(css(opts.font || 100));
+  // fixed-layout books get foliate-fxl, which has neither flow nor setStyles
+  if (!view.isFixedLayout) r.setAttribute('flow', 'paginated');
+  r.setStyles?.(css(opts.font || 100));
 
   const highlights = new Set(opts.highlights?.() ?? []);
   const indexOf = cfi => { try { return view.resolveCFI(cfi).index; } catch { return -1; } };
@@ -63,8 +80,10 @@ export async function open(container, file, opts) {
     return { x: b.left, y: b.top };
   };
 
+  let hideScans = !!opts.hideScans;
   view.addEventListener('load', e => {
     const { doc, index } = e.detail;
+    if (hideScans) applyHideScans(doc, true);
     let t;
     doc.addEventListener('selectionchange', () => {
       clearTimeout(t);
@@ -85,7 +104,10 @@ export async function open(container, file, opts) {
       }, 150);
     });
     // tap edges; no reliance on `click` (iOS). Swipes are handled by foliate's paginator itself.
-    attachGestures(doc, { getOffsetX: () => frameOffset(doc).x, getSelection: () => doc.getSelection(), onTap: opts.onTap });
+    // The tap is handled two frames later: foliate's own touchend handler snaps the page in a
+    // requestAnimationFrame callback, and a turn started before that snap was undone by it after a swipe.
+    const later = x => requestAnimationFrame(() => requestAnimationFrame(() => opts.onTap(x)));
+    attachGestures(doc, { getOffsetX: () => frameOffset(doc).x, getSelection: () => doc.getSelection(), onTap: later });
     doc.addEventListener('keydown', opts.onKey);
   });
 
@@ -97,9 +119,13 @@ export async function open(container, file, opts) {
     next: () => view.next(),
     prev: () => view.prev(),
     goTo: cfi => view.goTo(cfi),
-    setFontSize: pct => r.setStyles(css(pct)),
+    setFontSize: pct => r.setStyles?.(css(pct)),
     async addHighlight(cfi) { highlights.add(cfi); await view.addAnnotation({ value: cfi }); },
     async removeHighlight(cfi) { highlights.delete(cfi); await view.deleteAnnotation({ value: cfi }); },
     clearSelection: () => view.deselect(),
+    setHideScans(on) {
+      hideScans = on;
+      for (const { doc } of r.getContents?.() ?? []) if (doc) applyHideScans(doc, on);
+    },
   };
 }

@@ -1,0 +1,9 @@
+Local patches to epub.min.js (epubjs 0.3.93 from npm):
+
+1. Resources.replacements(): upstream filters failed resource URLs out of replacementUrls
+   (`this.replacementUrls = replacementUrls.filter(url => typeof url === "string")`), but substitute()
+   pairs this.urls[i] with replacementUrls[i]. One missing/unresolvable manifest item therefore shifts
+   every following replacement: images get the blob of a CSS file, fonts get an XHTML file, etc.
+   (seen as a blank SVG cover). Patched to keep the array aligned and leave the original URL for
+   failed items:
+     this.replacementUrls=t.map((t,e)=>"string"==typeof t?t:this.urls[e])

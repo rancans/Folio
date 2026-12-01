@@ -15,20 +15,21 @@
 <title>Folio – EPUB tests</title>
 </head>
 <body class="reader">
-<header class="bar"><a class="back" href="index.html">‹ Sākums</a><h1 id="title">EPUB (R2)</h1><span style="min-width:44px"></span></header>
+<header class="bar"><a class="back" href="index.html">‹ Sākums</a><h1 id="title">EPUB (R2)</h1><span class="ver" data-version style="min-width:44px;text-align:right;padding-right:4px">?</span></header>
 <main>
   <div class="reader-tools">
     <nav class="tabs">
       <a href="test-epub.html?engine=foliate" data-engine="foliate">foliate-js</a>
-      <a href="test-epub.html?engine=epubjs" data-engine="epubjs">epub.js</a>
+      <a href="test-epub.html?engine=epubjs" data-engine="epubjs" title="epub.js atmests – tikai salīdzināšanai">epub.js ✕</a>
     </nav>
     <button id="font-dec" aria-label="Mazāks burts">A−</button>
     <button id="font-inc" aria-label="Lielāks burts">A+</button>
-    <label class="btn" for="pick">Atvērt…</label>
+    <label class="btn" for="pick">Atvērt</label>
     <input id="pick" type="file" accept=".epub,application/epub+zip" hidden>
-    <button id="toggle-notes">Piezīmes (<span id="ncount">0</span>)</button>
+    <button id="hide-scans" hidden title="Slēpt lapu skenējumus">🖼 rādīti</button>
+    <button id="toggle-notes" title="Piezīmes" aria-label="Piezīmes">✎ <span id="ncount">0</span></button>
   </div>
-  <div class="muted" id="status" style="padding:0 12px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Izvēlies .epub failu</div>
+  <div class="muted" id="status">Izvēlies .epub failu</div>
   <div id="viewer"></div>
   <div id="notes-panel" hidden><ul class="list" id="notes"></ul></div>
 </main>

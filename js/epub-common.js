@@ -15,6 +15,7 @@ document.querySelector(`.tabs a[data-engine="${engineName}"]`).classList.add('on
 document.title = `Folio – EPUB (${engineName})`;
 
 const FONT_KEY = 'epub:font';
+const SCANS_KEY = 'epub:hideScans';
 const state = { bookId: null, engine: null, sel: null, font: 100, notes: [] };
 window.folioEpub = state; // for tests / debugging
 
@@ -108,8 +109,9 @@ function onSwipe(dir) {
   if (dir === 'next') state.engine?.next(); else state.engine?.prev();
 }
 // taps on the reader outside the book iframe (margins/gaps); touches inside the iframe are handled by the
-// engine adapters (events do not bubble out of an iframe). foliate's paginator handles swipes itself.
+// engine adapters (events do not bubble out of an iframe).
 attachGestures($('#viewer'), { onTap, onSwipe: engineName === 'epubjs' ? onSwipe : null, getSelection: () => document.getSelection() });
+// (foliate's paginator handles swipes itself, also on its margins)
 
 let relocTimer;
 function onRelocate({ cfi, chapter, fraction }) {
@@ -157,7 +159,7 @@ async function openBook(id) {
   const mod = engineName === 'foliate' ? await import('./epub-foliate.js') : await import('./epub-epubjs.js');
   const t0 = performance.now();
   state.engine = await mod.open($('#viewer'), file, {
-    lastCfi, font: state.font, onSelection, onRelocate, onTap, onSwipe, onKey,
+    lastCfi, font: state.font, hideScans: state.hideScans, onSelection, onRelocate, onTap, onSwipe, onKey,
     highlights: () => state.notes.map(n => n.cfi),
   });
   state.openMs = Math.round(performance.now() - t0);
@@ -167,8 +169,23 @@ async function openBook(id) {
   document.body.dataset.ready = '1';
 }
 
+// "Slēpt lapu skenējumus" (foliate only): hide full-page scan images in IA abbyy2epub books
+const scansBtn = $('#hide-scans');
+function renderScansBtn() { scansBtn.textContent = state.hideScans ? '🖼 slēpti' : '🖼 rādīti'; scansBtn.setAttribute('aria-pressed', String(state.hideScans)); }
+if (engineName === 'foliate') {
+  scansBtn.hidden = false;
+  scansBtn.onclick = async () => {
+    state.hideScans = !state.hideScans;
+    await kv.set(SCANS_KEY, state.hideScans);
+    renderScansBtn();
+    state.engine?.setHideScans?.(state.hideScans);
+  };
+}
+
 (async () => {
   state.font = (await kv.get(FONT_KEY)) ?? 100;
+  state.hideScans = !!(await kv.get(SCANS_KEY));
+  renderScansBtn();
   const id = await kv.get('epub:current');
   if (id) {
     try { await openBook(id); }
