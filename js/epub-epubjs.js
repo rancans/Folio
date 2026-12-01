@@ -1,3 +1,5 @@
+import { attachGestures } from './gestures.js';
+
 // epub.js engine adapter (vendor/epubjs 0.3.93 BSD-2 + vendor/jszip 3.10.2 MIT).
 // epub.js is a UMD bundle that captures window.JSZip at load time, so JSZip must load first.
 function loadScript(src) {
@@ -19,6 +21,11 @@ export async function open(container, file, opts) {
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
   const rendition = book.renderTo(container, {
     width: '100%', height: '100%', flow: 'paginated', spread: 'auto', minSpreadWidth: 900,
+    // Default sandbox is "allow-same-origin" only. Without allow-scripts WebKit does not run our event
+    // listeners inside the iframe (WebKit bug 218086, the reason foliate-js sets allow-scripts too),
+    // and Chromium does not deliver touch events into it either – so taps/swipes never reached us.
+    // Book scripts are still blocked: the srcdoc iframe inherits the page's CSP (script-src 'self').
+    allowScriptedContent: true,
   });
   rendition.themes.default({
     body: { color: dark ? '#FFFFFF !important' : '#000000', 'line-height': '1.45', padding: '0 8px !important' },
@@ -63,10 +70,8 @@ export async function open(container, file, opts) {
         });
       }, 150);
     });
-    doc.addEventListener('click', ev => {
-      if (!win.getSelection()?.isCollapsed) return;
-      opts.onTap(ev.clientX + frameOffset(win).x);
-    });
+    // tap edges + horizontal swipe (epub.js has no swipe of its own); no reliance on `click` (iOS)
+    attachGestures(doc, { getOffsetX: () => frameOffset(win).x, getSelection: () => win.getSelection(), onTap: opts.onTap, onSwipe: opts.onSwipe });
     doc.addEventListener('keydown', opts.onKey);
   });
 
@@ -80,6 +85,16 @@ export async function open(container, file, opts) {
 
   try { await rendition.display(opts.lastCfi || undefined); }
   catch (e) { console.warn('display(lastCfi) failed, opening start', e); await rendition.display(); }
+
+  // epub.js only listens to window resize; the reader box can also change when the toolbar wraps
+  let rt, lastSize = `${container.clientWidth}x${container.clientHeight}`;
+  new ResizeObserver(() => {
+    clearTimeout(rt);
+    rt = setTimeout(() => {
+      const size = `${container.clientWidth}x${container.clientHeight}`;
+      if (size !== lastSize && container.clientWidth && container.clientHeight) { lastSize = size; rendition.resize(); }
+    }, 150);
+  }).observe(container);
 
   const meta = await book.loaded.metadata;
   return {

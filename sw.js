@@ -1,6 +1,6 @@
 // Service worker: precache every app + vendor file in a versioned cache, serve cache-first.
 // Keep VERSION in sync with js/version.js; tests check that every shipped file is listed in FILES.
-const VERSION = '0.0.1-phase0';
+const VERSION = '0.0.2-phase0';
 const CACHE = 'folio-' + VERSION;
 const FILES = [
   './',
@@ -20,6 +20,7 @@ const FILES = [
   'js/store.js',
   'js/store-worker.js',
   'js/audio.js',
+  'js/gestures.js',
   'js/epub-common.js',
   'js/epub-foliate.js',
   'js/epub-epubjs.js',

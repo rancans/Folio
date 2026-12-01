@@ -37,7 +37,8 @@ Pirms sākuma: Safari → atver lapu → Kopīgot → “Pievienot sākuma ekrā
 - [ ] Piezīme: “Piezīme” poga aptur, laiks HH:MM:SS, saglabā; pieskaroties piezīmei – pārlec uz laiku.
 
 **R2 – EPUB iezīmēšana (abos dzinējos: foliate-js un epub.js)**
-- [ ] Atver .epub, lapo (pieskāriens labajā/kreisajā malā, švīka), A−/A+.
+- [ ] Atver .epub, lapo: pieskāriens labajā/kreisajā malā (~30 % platuma), švīka pa kreisi/pa labi; A−/A+. Pieskāriens vidū un pieskāriens, kas noņem iezīmējumu, lapu nešķir.
+- [ ] Ar attēliem bagāta grāmata (piem. Gutenberg “Pride and Prejudice” ar ilustrācijām): vai teksts un attēli nav izkropļoti abos dzinējos? Ja ir – ekrānuzņēmums + “Ierīce” → “Kopēt”.
 - [ ] Iezīmē teikumu: vai mūsu poga “Piezīme” parādās zem iezīmējuma un nav aizsegta ar iOS izvēlni? Saglabā ar komentāru.
 - [ ] Vai iezīmējums paliek dzeltens? Aizver lietotni pilnībā, atver vēlreiz: vai atver to pašu vietu, vai piezīme un iezīmējums saglabājušies?
 - [ ] Pāršķir dažas lapas, “Piezīmes” → pieskaries piezīmei: vai pārlec uz pareizo vietu?

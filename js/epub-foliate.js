@@ -1,11 +1,36 @@
 // foliate-js engine adapter (vendor/foliate-js, MIT).
 import '../vendor/foliate-js/view.js';
 import { Overlayer } from '../vendor/foliate-js/overlayer.js';
+import { attachGestures } from './gestures.js';
 
+// Based on getCSS() in foliate-js reader.js (the upstream example), plus font size and text-size-adjust.
 const css = pct => `
-  html { color-scheme: light dark; }
+  @namespace epub "http://www.idpf.org/2007/ops";
+  html {
+    color-scheme: light dark;
+    /* iOS text autosizing must not inflate text in the (very wide) paginated iframe */
+    -webkit-text-size-adjust: none !important;
+    text-size-adjust: none !important;
+  }
+  @media (prefers-color-scheme: dark) { a:link { color: lightblue; } }
   body { font-size: ${pct}% !important; }
-  p, li, blockquote, dd { line-height: 1.45; -webkit-hyphens: auto; hyphens: auto; }
+  p, li, blockquote, dd {
+    line-height: 1.4;
+    text-align: start;
+    -webkit-hyphens: auto;
+    hyphens: auto;
+    -webkit-hyphenate-limit-before: 3;
+    -webkit-hyphenate-limit-after: 2;
+    -webkit-hyphenate-limit-lines: 2;
+    hanging-punctuation: allow-end last;
+    widows: 2;
+  }
+  [align="left"] { text-align: left; }
+  [align="right"] { text-align: right; }
+  [align="center"] { text-align: center; }
+  [align="justify"] { text-align: justify; }
+  pre { white-space: pre-wrap !important; }
+  aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
 `;
 
 const label = x => !x ? '' : typeof x === 'string' ? x : Object.values(x)[0] ?? '';
@@ -16,9 +41,8 @@ export async function open(container, file, opts) {
   await view.open(file);
   const { book } = view;
   const r = view.renderer;
+  // upstream defaults for margin (48px), gap (7%), max-inline-size (720px), max-column-count (2; 1 in portrait)
   r.setAttribute('flow', 'paginated');
-  r.setAttribute('margin', '32px');
-  r.setAttribute('gap', '6%');
   r.setStyles(css(opts.font || 100));
 
   const highlights = new Set(opts.highlights?.() ?? []);
@@ -60,10 +84,8 @@ export async function open(container, file, opts) {
         });
       }, 150);
     });
-    doc.addEventListener('click', ev => {
-      if (!doc.getSelection()?.isCollapsed) return;
-      opts.onTap(ev.clientX + frameOffset(doc).x);
-    });
+    // tap edges; no reliance on `click` (iOS). Swipes are handled by foliate's paginator itself.
+    attachGestures(doc, { getOffsetX: () => frameOffset(doc).x, getSelection: () => doc.getSelection(), onTap: opts.onTap });
     doc.addEventListener('keydown', opts.onKey);
   });
 

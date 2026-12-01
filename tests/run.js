@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert/strict');
-const { chromium } = require('playwright');
+const { chromium, devices } = require('playwright');
 const { createServer, ROOT } = require('./serve.js');
 const fixtures = require('./fixtures.js');
 
@@ -277,6 +277,115 @@ for (const engine of ['foliate', 'epubjs']) {
       return x >= -5 && x < parent.innerWidth;
     });
     assert.ok(visible, 'paragraph with note is on screen after jump');
+    await context.close();
+  });
+}
+
+
+// ---------------------------------------------------------------- iPhone viewport + touch
+const IPHONE = devices['iPhone 15'];
+
+async function openOnIphone(engine, book) {
+  const context = await browser.newContext({ ...IPHONE });
+  const page = await context.newPage();
+  page.on('pageerror', e => console.log('    [pageerror]', e.message));
+  await page.goto(BASE + `test-epub.html?engine=${engine}`);
+  await ready(page);
+  await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', book)]);
+  await ready(page);
+  await page.waitForFunction(() => window.folioEpub.location?.cfi, null, { timeout: 10000 });
+  await page.waitForTimeout(400);
+  return { context, page };
+}
+const cfiNow = page => page.evaluate(() => window.folioEpub.location.cfi);
+async function expectTurn(page, before, what) {
+  await page.waitForFunction(c => window.folioEpub.location.cfi !== c, before, { timeout: 4000 })
+    .catch(() => { throw new Error(`${what}: page did not turn (cfi still ${before})`); });
+  await page.waitForTimeout(400);
+  return cfiNow(page);
+}
+async function swipe(page, cdp, x0, x1, y) {
+  const steps = 8;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + (x1 - x0) * i / steps, y }] });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+for (const engine of ['foliate', 'epubjs']) {
+  test(`iPhone touch (${engine}): tap edges and swipe turn pages; tap with selection does not`, async () => {
+    const { context, page } = await openOnIphone(engine, fx.epub);
+    const vw = IPHONE.viewport.width, y = Math.round(IPHONE.viewport.height * 0.6);
+    const cdp = await context.newCDPSession(page);
+
+    let c = await cfiNow(page);
+    await page.touchscreen.tap(vw - 20, y);                 // right edge zone
+    c = await expectTurn(page, c, 'tap right edge');
+    await page.touchscreen.tap(vw - 20, y);
+    c = await expectTurn(page, c, 'tap right edge (2)');
+    await page.touchscreen.tap(20, y);                      // left edge zone
+    c = await expectTurn(page, c, 'tap left edge');
+    await swipe(page, cdp, vw * 0.8, vw * 0.2, y);          // swipe left -> next page
+    c = await expectTurn(page, c, 'swipe left');
+    await swipe(page, cdp, vw * 0.2, vw * 0.8, y);          // swipe right -> previous page
+    c = await expectTurn(page, c, 'swipe right');
+
+    // centre tap does nothing
+    await page.touchscreen.tap(vw / 2, y);
+    await page.waitForTimeout(600);
+    assert.equal(await cfiNow(page), c, 'centre tap must not turn');
+
+    // a tap while text is selected (dismissing the selection) must not turn the page
+    const frame = await epubFrame(page, 'Nodaļa 1, rindkopa 1.');
+    await frame.evaluate(() => {
+      const el = [...document.querySelectorAll('p')].find(p => { const r = p.getBoundingClientRect(); return r.left + frameElement.getBoundingClientRect().left >= 0 && r.left + frameElement.getBoundingClientRect().left < parent.innerWidth; });
+      const t = el.firstChild, r = document.createRange();
+      r.setStart(t, 0); r.setEnd(t, 10);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await page.waitForSelector('#sel-btn', { state: 'visible' });
+    await page.touchscreen.tap(vw - 20, y);
+    await page.waitForTimeout(700);
+    assert.equal(await cfiNow(page), c, 'tap with an active selection must not turn');
+    await context.close();
+  });
+
+  test(`iPhone (${engine}): Gutenberg-style book, large illustration fits the reader box`, async () => {
+    const { context, page } = await openOnIphone(engine, fx.gutenberg);
+    const frame = await epubFrame(page, 'Paragraph 1.');
+    assert.equal(await frame.evaluate(() => document.documentElement.getAttribute('data-book-script')), null, 'scripts inside the book must not run');
+    // go to the page with the image
+    await page.evaluate(async () => {
+      for (let i = 0; i < 10; i++) {
+        const ok = [...document.querySelectorAll('iframe')].length; if (!ok) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
+    });
+    const box = await page.$eval('#viewer', el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, w: r.width, h: r.height }; });
+    assert.ok(box.h > 400 && box.w > 300, 'reader box has a definite size: ' + JSON.stringify(box));
+    let info;
+    for (let i = 0; i < 8; i++) {
+      info = await frame.evaluate(() => {
+        const img = document.querySelector('#plate img');
+        const r = img.getBoundingClientRect(), f = frameElement.getBoundingClientRect();
+        const cs = getComputedStyle(img);
+        return { left: r.left + f.left, right: r.right + f.left, top: r.top + f.top, bottom: r.bottom + f.top, w: r.width, h: r.height,
+          natural: img.naturalWidth / img.naturalHeight, fit: cs.objectFit, complete: img.complete && img.naturalWidth > 0 };
+      });
+      if (info.left >= box.left - 1 && info.right <= box.right + 1) break;
+      await page.evaluate(() => window.folioEpub.engine.next());
+      await page.waitForTimeout(500);
+    }
+    await page.screenshot({ path: path.join(fixtures.DIR, `iphone-${engine}-image.png`) });
+    assert.ok(info.complete, 'image loaded');
+    assert.ok(info.left >= box.left - 1 && info.right <= box.right + 1, 'image horizontally inside reader: ' + JSON.stringify(info));
+    assert.ok(info.top >= box.top - 1 && info.bottom <= box.bottom + 1, 'image vertically inside reader: ' + JSON.stringify({ info, box }));
+    assert.ok(info.h > 100, 'image not collapsed');
+    const boxAspect = info.w / info.h;
+    assert.ok(Math.abs(boxAspect - info.natural) < 0.05 || info.fit === 'contain', `image not distorted (box ${boxAspect.toFixed(3)} vs ${info.natural.toFixed(3)}, fit ${info.fit})`);
+    console.log(`    ${engine} image box ${Math.round(info.w)}x${Math.round(info.h)} in reader ${Math.round(box.w)}x${Math.round(box.h)}, object-fit ${info.fit}`);
     await context.close();
   });
 }

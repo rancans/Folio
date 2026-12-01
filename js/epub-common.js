@@ -6,6 +6,7 @@
 import * as store from './store.js';
 import { kv, notes as notesDB } from './db.js';
 import { $, esc, toast, openSheet, initPage } from './ui.js';
+import { attachGestures } from './gestures.js';
 
 initPage();
 
@@ -91,7 +92,7 @@ $('#notes').addEventListener('click', async e => {
 
 // ---------- navigation ----------
 function onTap(x) {
-  if (selBtn.style.display !== 'none') return; // a tap that dismisses a selection is not a page turn
+  if (selBtn.style.display === 'inline-flex') return; // a tap that dismisses a selection is not a page turn
   const w = innerWidth;
   if (x < w * 0.3) state.engine?.prev();
   else if (x > w * 0.7) state.engine?.next();
@@ -102,8 +103,13 @@ function onKey(e) {
   else if (e.key === 'ArrowRight') { e.preventDefault(); state.engine?.next(); }
 }
 document.addEventListener('keydown', onKey);
-// clicks on the reader outside the book iframe (margins/gaps) – clicks inside the iframe are handled by the engine
-$('#viewer').addEventListener('click', e => onTap(e.clientX));
+function onSwipe(dir) {
+  if (selBtn.style.display === 'inline-flex') return;
+  if (dir === 'next') state.engine?.next(); else state.engine?.prev();
+}
+// taps on the reader outside the book iframe (margins/gaps); touches inside the iframe are handled by the
+// engine adapters (events do not bubble out of an iframe). foliate's paginator handles swipes itself.
+attachGestures($('#viewer'), { onTap, onSwipe: engineName === 'epubjs' ? onSwipe : null, getSelection: () => document.getSelection() });
 
 let relocTimer;
 function onRelocate({ cfi, chapter, fraction }) {
@@ -151,7 +157,7 @@ async function openBook(id) {
   const mod = engineName === 'foliate' ? await import('./epub-foliate.js') : await import('./epub-epubjs.js');
   const t0 = performance.now();
   state.engine = await mod.open($('#viewer'), file, {
-    lastCfi, font: state.font, onSelection, onRelocate, onTap, onKey,
+    lastCfi, font: state.font, onSelection, onRelocate, onTap, onSwipe, onKey,
     highlights: () => state.notes.map(n => n.cfi),
   });
   state.openMs = Math.round(performance.now() - t0);
