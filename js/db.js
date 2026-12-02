@@ -5,6 +5,9 @@
 //                 chapters[], progress: {pos, fraction, label?, updatedAt}|null, furthest: {pos, fraction, updatedAt}|null,
 //                 addedAt, lastOpenedAt, obsidianPath?, removedAt?}
 //                 pos is kind specific: ebook → CFI string; audiobook → {file: index, t: seconds}
+//                 audiobook furthest = {pos: {file, t}, absSec, updatedAt} (continuous-listening rule, furthest.js);
+//                 rate?: playback speed for this book
+//                 chapters (audiobook): [{title, file, t, abs}] (0.1.0 records: {title, file, start})
 //                 removedAt: the source was deleted but its notes were kept (tombstone, hidden in the library)
 //   files        {id, sourceId, order, name, mime, size, durationSec?, backend: 'opfs-writable'|'opfs-worker'|'idb'}
 //                 the bytes live in store.js (OPFS file named by id, or the `blobs` store below)
@@ -100,7 +103,8 @@ export const sources = {
   setProgress: (id, p) => sources.update(id, s => {
     const at = now();
     s.progress = { ...p, updatedAt: at };
-    if (p.fraction != null && (!s.furthest || p.fraction > (s.furthest.fraction ?? -1))) s.furthest = { pos: p.pos, fraction: p.fraction, updatedAt: at };
+    // audiobooks: furthest follows the continuous-listening rule in furthest.js (written by the audio engine)
+    if (s.kind !== 'audiobook' && p.fraction != null && (!s.furthest || p.fraction > (s.furthest.fraction ?? -1))) s.furthest = { pos: p.pos, fraction: p.fraction, updatedAt: at };
   }),
   /** last opened source that is not removed */
   async lastOpened() {

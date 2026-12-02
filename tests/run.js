@@ -17,7 +17,8 @@ async function newPage() {
   page.on('console', m => { if (m.type() === 'error') console.log('    [console.error]', m.text()); });
   return { context, page };
 }
-const ready = page => page.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
+// ready = the screen for the CURRENT hash has mounted (a click changes the hash before the router reacts)
+const ready = page => page.waitForFunction(() => document.body.dataset.ready === '1' && document.body.dataset.readyHash === location.hash, null, { timeout: 20000 });
 
 // ---------------------------------------------------------------- SW / offline
 const IPHONE = devices['iPhone 15'];
@@ -57,7 +58,7 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
-  assert.equal(v1, '0.1.0');
+  assert.equal(v1, '0.2.0');
 });
 
 test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
@@ -81,7 +82,7 @@ test('offline: SW precaches the app; library, a stored book and the player load 
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
   await page.goto(BASE + '#/settings'); await ready(page);
-  assert.equal(await page.textContent('#version'), '0.1.0');
+  assert.equal(await page.textContent('#version'), '0.2.0');
   await context.close();
 });
 
@@ -170,7 +171,12 @@ test('db.js: schema, sources/files/annotations/settings, progress + furthest, de
     await db.sources.setProgress(s.id, { pos: { file: 1, t: 30 }, fraction: 0.5 });
     await db.sources.setProgress(s.id, { pos: { file: 0, t: 3 }, fraction: 0.1 });
     const s2 = await db.sources.get(s.id);
-    out.progress = s2.progress.fraction; out.furthest = s2.furthest.fraction; out.furthestPos = s2.furthest.pos;
+    out.progress = s2.progress.fraction; out.furthest = s2.furthest;
+    const eb = await db.sources.add({ kind: 'ebook', title: 'E0' });
+    await db.sources.setProgress(eb.id, { pos: 'epubcfi(/6/4)', fraction: 0.5 });
+    await db.sources.setProgress(eb.id, { pos: 'epubcfi(/6/2)', fraction: 0.2 });
+    out.ebookFurthest = (await db.sources.get(eb.id)).furthest.fraction;
+    await imp.deleteSource(eb.id, { keepNotes: false });
     await db.sources.touch(s.id);
     out.last = (await db.sources.lastOpened())?.id === s.id;
     const n1 = await db.annotations.add({ sourceId: s.id, pos: { file: 0, t: 1 }, comment: 'viens', tags: ['ideja'] });
@@ -199,8 +205,8 @@ test('db.js: schema, sources/files/annotations/settings, progress + furthest, de
   for (const k of ['id', 'kind', 'title', 'author', 'coverBlob', 'fileIds', 'durationSec', 'chapters', 'progress', 'furthest', 'addedAt', 'lastOpenedAt', 'obsidianPath']) assert.ok(r.shape.includes(k), 'source field ' + k);
   assert.deepEqual(r.order, ['a.mp3', 'b.mp3']);
   assert.equal(r.progress, 0.1);
-  assert.equal(r.furthest, 0.5);
-  assert.deepEqual(r.furthestPos, { file: 1, t: 30 });
+  assert.equal(r.furthest, null, 'audiobook furthest comes from the continuous-listening rule, not from progress');
+  assert.equal(r.ebookFurthest, 0.5, 'ebook furthest = largest fraction');
   assert.ok(r.last);
   assert.deepEqual(r.notes, ['viens!']);
   assert.equal(r.notesAll, 2);
@@ -271,6 +277,7 @@ test('library: add EPUB → title, author and cover from the book; tap opens the
   // reading progress shows up in the library and in "Turpināt"
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(1000);
+  await showBar(page); // the page turn auto-hides the bar
   await page.click('.reader-bar .back'); await ready(page);
   assert.equal(await page.textContent('#continue .continue-title'), 'Testa grāmata');
   assert.match(await page.textContent(`.tile[data-id="${plain.id}"] .tile-meta`), /EPUB · \d+%/);
@@ -296,7 +303,7 @@ test('library: 3 MP3 files become one audiobook (tags, cover, order), add progre
   assert.deepEqual(files, [['book-01.mp3', 'Pirmā daļa', 4], ['book-02.mp3', 'Otrā daļa', 4], ['book-03.mp3', 'Trešā daļa', 4]]);
   const src = await page.evaluate(async id => (await import('./js/db.js')).sources.get(id), t[0].id);
   assert.equal(Math.round(src.durationSec), 12);
-  assert.deepEqual(src.chapters.map(c => [c.title, Math.round(c.start)]), [['Pirmā daļa', 0], ['Otrā daļa', 4], ['Trešā daļa', 8]]);
+  assert.deepEqual(src.chapters.map(c => [c.title, c.file, Math.round(c.abs)]), [['Pirmā daļa', 0, 0], ['Otrā daļa', 1, 4], ['Trešā daļa', 2, 8]]);
   // untagged files: title from the common file name prefix
   await addFiles(page, [fx.a1, fx.a2, fx.a3], 2);
   assert.ok((await tiles(page)).some(x => x.label === 'track'), 'untagged title from file names: ' + JSON.stringify(await tiles(page)));
@@ -417,7 +424,7 @@ test('settings: storage, persisted status, version, furthest threshold saved', a
   assert.match(await page.textContent('#usage'), /no/);
   assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
   assert.equal(await page.textContent('#backend'), 'OPFS');
-  assert.equal(await page.textContent('#version'), '0.1.0');
+  assert.equal(await page.textContent('#version'), '0.2.0');
   assert.equal(await page.inputValue('#furthest'), '60');
   await page.fill('#furthest', '120');
   await page.press('#furthest', 'Enter');
@@ -448,22 +455,28 @@ test('player: play from the store, file → file transition, note, position rest
   await page.evaluate(() => { window.folioAudio.audio.currentTime = 1.5; });
   await page.waitForTimeout(200);
   await page.click('#note');
-  await page.waitForSelector('#sheet.open');
+  await page.waitForSelector('#note-sheet.open');
   assert.ok(await page.evaluate(() => window.folioAudio.audio.paused), 'note pauses playback');
-  await page.fill('#sheet-text', 'Testa piezīme');
-  await page.click('#sheet-save');
+  await page.fill('#note-text', 'Testa piezīme');
+  await page.click('#note-save');
   await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
-  assert.equal(await page.$$eval('#markers i', m => m.length), 1, 'note marker on the seek bar');
+  assert.equal(await page.$$eval('#markers i.mk-note', m => m.length), 1, 'note marker on the seek bar');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused, null, { timeout: 3000 }); // playback resumes after saving
   // speed
   await page.click('#rate');
-  await page.waitForFunction(() => document.querySelector('#rate-val').textContent === '1,1×');
+  await page.waitForSelector('#speed-sheet.open');
+  await page.click('#speed-dec'); // 1 → 0.95
+  await page.click('#speed-chips [data-rate="1.25"]');
+  await page.click('#speed-inc'); // 1.25 → 1.3
+  await page.waitForFunction(() => document.querySelector('#rate-val').textContent === '1,3×');
+  await page.click('#speed-sheet [data-close]');
   // pause at 2.0 s on file 2 → library shows the mini player → reload restores the position
   await page.evaluate(() => { const a = window.folioAudio.audio; a.pause(); a.currentTime = 2.0; });
   await page.waitForTimeout(500);
   await page.click('a[aria-label="Atpakaļ uz bibliotēku"]'); await ready(page);
   await page.waitForSelector('#mini-player:not([hidden])');
   assert.match(await page.textContent('#mini-player'), /track/);
-  assert.match(await page.textContent('#mini-player .mini-sub'), /00:00:0[45] · 1,1×/);
+  assert.match(await page.textContent('#mini-player .mini-sub'), /00:00:0[45] · 1,3×/);
   await page.click('#mini-player .mini-play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused);
   await page.click('#mini-player .mini-play');
@@ -474,7 +487,7 @@ test('player: play from the store, file → file transition, note, position rest
   const restored = await page.evaluate(() => ({ idx: window.folioAudio.state.idx, t: window.folioAudio.audio.currentTime, rate: window.folioAudio.audio.playbackRate }));
   assert.equal(restored.idx, 1);
   assert.ok(Math.abs(restored.t - 2.0) < 0.4, 'restored time ' + restored.t);
-  assert.equal(restored.rate, 1.1);
+  assert.equal(restored.rate, 1.3);
   // notes screen → tap note → player seeks there
   await page.click('#notes-link'); await ready(page);
   assert.match(await page.textContent('.page-head h1'), /Piezīmes · 1/);
@@ -483,6 +496,345 @@ test('player: play from the store, file → file transition, note, position rest
   await page.click('.note-card'); await ready(page);
   await page.waitForFunction(() => window.folioAudio.state.idx === 1 && Math.abs(window.folioAudio.audio.currentTime - 1.5) < 0.3, null, { timeout: 5000 });
   await page.screenshot({ path: path.join(fixtures.DIR, 'player.png') });
+  await context.close();
+});
+
+// ---------------------------------------------------------------- phase 2: audio
+/** open the library, add files, open the audiobook tile; `threshold` sets the furthest rule (s) first */
+async function openAudiobook(files, { threshold = null, extra = {}, init = null } = {}) {
+  const { context, page } = await appPage(extra);
+  if (init) await context.addInitScript(init);
+  await gotoApp(page);
+  if (threshold != null) await page.evaluate(t => import('./js/db.js').then(db => db.settings.set('furthestThresholdSec', t)), threshold);
+  await addFiles(page, files, 1);
+  await page.click('.tile[data-kind="audiobook"]'); await ready(page);
+  await page.waitForFunction(() => window.folioAudio.audio.readyState >= 1);
+  return { context, page };
+}
+const absNow = page => page.evaluate(() => { const s = window.folioAudio.state, a = window.folioAudio.audio; return s.files.slice(0, s.idx).reduce((n, f) => n + f.durationSec, 0) + a.currentTime; });
+
+test('furthest position rule (pure function, simulated timeline)', async () => {
+  const { context, page } = await newPage();
+  await page.goto(BASE + '#/settings'); await ready(page);
+  const r = await page.evaluate(async () => {
+    const F = await import('./js/furthest.js');
+    // listen from `from` for `secs` seconds (1 s ticks, rate 1); returns the new furthest
+    const listen = (st, from, secs, furthest) => {
+      let run = F.reset(from, st.wall);
+      for (let i = 1; i <= secs; i++) { st.wall += 1000; ({ run, furthest } = F.step(run, { abs: from + i, wall: st.wall, rate: 1, threshold: 60, furthest })); }
+      return furthest;
+    };
+    const st = { wall: 0 }, out = {};
+    out.after59 = listen(st, 0, 59, null);
+    out.after61 = listen(st, 0, 61, null);
+    // seek forward 2 h, listen 30 s: no update
+    out.jump2h = listen(st, 7200, 30, out.after61);
+    // seek back (to 10 s), listen 100 s: furthest unchanged (110 < 61? no: 110 > 61 → grows only by continuous listening)
+    out.back = listen(st, 10, 30, out.after61);
+    // continuous across a long stretch from the furthest point grows it
+    out.longer = listen(st, 61, 120, out.after61);
+    // an unannounced jump inside a run (e.g. missed seek) starts a new run
+    let run = F.reset(0, 0), furthest = null;
+    for (let i = 1; i <= 50; i++) ({ run, furthest } = F.step(run, { abs: i, wall: i * 1000, rate: 1, threshold: 60, furthest }));
+    ({ run, furthest } = F.step(run, { abs: 3600, wall: 51000, rate: 1, threshold: 60, furthest }));
+    for (let i = 1; i <= 20; i++) ({ run, furthest } = F.step(run, { abs: 3600 + i, wall: 51000 + i * 1000, rate: 1, threshold: 60, furthest }));
+    out.missedSeek = furthest;
+    // rate 2: 61 audio-seconds in ~31 wall seconds counts
+    run = F.reset(0, 0); furthest = null;
+    for (let i = 1; i <= 31; i++) ({ run, furthest } = F.step(run, { abs: i * 2, wall: i * 1000, rate: 2, threshold: 60, furthest }));
+    out.rate2 = furthest;
+    // going backwards never lowers it
+    out.neverLower = F.step(F.reset(100, 0), { abs: 99, wall: 1000, threshold: 0, furthest: 500 }).furthest;
+    out.show = [F.showJump(100, 106), F.showJump(101.5, 106), F.showJump(0, null)];
+    return out;
+  });
+  assert.equal(r.after59, null, 'continuous 59 s → no update');
+  assert.equal(r.after61, 61, 'continuous 61 s → update');
+  assert.equal(r.jump2h, 61, 'seek forward 2 h then 30 s → no update');
+  assert.equal(r.back, 61, 'seek back → unchanged');
+  assert.equal(r.longer, 181);
+  assert.equal(r.missedSeek, null, 'a jump inside a run resets it');
+  assert.equal(r.rate2, 62);
+  assert.equal(r.neverLower, 500);
+  assert.deepEqual(r.show, [true, false, false], 'button hidden within 5 s of the furthest point');
+  await context.close();
+});
+
+test('player: furthest position — marker + "Uz tālāko vietu", skips do not move it, persisted', async () => {
+  const { context, page } = await openAudiobook([fx.b1, fx.b2, fx.b3], { threshold: 2 });
+  await page.click('#play');
+  // 6.5 s of continuous listening across the file 1 → 2 boundary
+  await page.waitForFunction(() => { const s = window.folioAudio.state; return s.idx === 1 && window.folioAudio.audio.currentTime > 2.5; }, null, { timeout: 15000 });
+  const f1 = await page.evaluate(() => window.folioAudio.state.furthestAbs);
+  assert.ok(f1 > 6 && f1 < 7.5, 'furthest follows continuous listening across files: ' + f1);
+  assert.ok(await page.isVisible('#mk-furthest'), 'green marker');
+  assert.ok(await page.isHidden('#furthest-btn'), 'no button while at the furthest point');
+  // skip ahead (+30 s clamps to the end region; use an explicit seek) and listen < threshold
+  await page.evaluate(() => window.folioAudio.audio.pause());
+  await page.evaluate(async () => (await import('./js/audio-engine.js')).seekAbs(9));
+  await page.waitForTimeout(300);
+  await page.click('#play');
+  await page.waitForTimeout(1300);
+  await page.click('#play');
+  const f2 = await page.evaluate(() => window.folioAudio.state.furthestAbs);
+  assert.ok(Math.abs(f2 - f1) < 0.01, `skipping ahead does not move the furthest point (${f1} → ${f2})`);
+  // seek back to the beginning
+  await page.evaluate(async () => (await import('./js/audio-engine.js')).seekAbs(0));
+  await page.waitForSelector('#furthest-btn:not([hidden])');
+  assert.match(await page.textContent('#furthest-btn'), new RegExp(`Uz tālāko vietu · 00:00:0${Math.floor(f1)}`));
+  assert.equal(await page.evaluate(() => window.folioAudio.state.furthestAbs), f2, 'seek back keeps it');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'player-furthest.png') });
+  await page.click('#furthest-btn');
+  await page.waitForFunction(f => { const s = window.folioAudio.state, a = window.folioAudio.audio; return s.idx === 1 && Math.abs(s.files[0].durationSec + a.currentTime - f) < 0.3; }, f1, { timeout: 5000 })
+    .catch(() => {});
+  assert.ok(Math.abs((await absNow(page)) - f1) < 0.3, 'jumped to the furthest point');
+  assert.ok(await page.isHidden('#furthest-btn'));
+  const stored = await page.evaluate(async () => { const s = await (await import('./js/db.js')).sources.get(window.folioAudio.state.source.id); return s.furthest; });
+  assert.ok(Math.abs(stored.absSec - f1) < 0.01 && stored.pos.file === 1 && Math.abs(stored.pos.t - (f1 - 4)) < 0.2 && stored.updatedAt, 'stored ' + JSON.stringify(stored));
+  // survives a reload
+  await page.reload(); await ready(page);
+  await page.waitForFunction(() => window.folioAudio.state.furthestAbs != null);
+  assert.ok(Math.abs(await page.evaluate(() => window.folioAudio.state.furthestAbs) - f1) < 0.01);
+  await context.close();
+});
+
+test('m4b chapters: Nero chpl + QuickTime text track parsed (moov at the end), header and prev/next by chapter, chapter sheet', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  const r = await page.evaluate(async () => {
+    const imp = await import('./js/import.js');
+    const get = async u => new File([await (await fetch(u)).blob()], u.split('/').pop());
+    const out = {};
+    for (const n of ['chapters-both.m4b', 'chapters-qt.m4b']) {
+      const t = await imp.readAudioTags(await get('tests/.fixtures/' + n));
+      out[n] = { src: t.chapterSources, ch: t.chapters.map(c => [c.title, Math.round(c.start * 10) / 10]), title: t.title, artist: t.artist, dur: Math.round(t.durationSec) };
+    }
+    return out;
+  });
+  const want = [['Ievads', 0], ['Otrā nodaļa', 4], ['Beigas', 8]];
+  assert.deepEqual(r['chapters-both.m4b'].src, { chpl: 3, qt: 3 }, 'ffmpeg wrote both chapter forms');
+  assert.deepEqual(r['chapters-both.m4b'].ch, want);
+  assert.deepEqual(r['chapters-qt.m4b'].src, { chpl: 0, qt: 3 }, 'text-track only file');
+  assert.deepEqual(r['chapters-qt.m4b'].ch, want);
+  assert.equal(r['chapters-qt.m4b'].dur, 12);
+  // a chpl-only parse straight from the atom
+  await addFiles(page, [fx.chQt], 1);
+  await page.click('.tile[data-kind="audiobook"]'); await ready(page);
+  assert.equal(await page.textContent('#chapter-of'), '1. nodaļa no 3');
+  assert.equal(await page.textContent('#pt-chapter'), 'Ievads');
+  assert.equal(await page.textContent('#chapters-n'), '3 nodaļas');
+  assert.match(await page.textContent('#chapter-left'), /nodaļā −00:0[34]/);
+  await page.click('#next');
+  await page.waitForFunction(() => document.querySelector('#chapter-of').textContent === '2. nodaļa no 3');
+  assert.ok(Math.abs((await absNow(page)) - 4) < 0.3);
+  assert.equal(await page.textContent('#pt-chapter'), 'Otrā nodaļa');
+  await page.click('#next');
+  await page.waitForFunction(() => document.querySelector('#chapter-of').textContent === '3. nodaļa no 3');
+  await page.click('#prev'); // < 3 s into chapter 3 → chapter 2
+  await page.waitForFunction(() => document.querySelector('#chapter-of').textContent === '2. nodaļa no 3');
+  await page.evaluate(async () => (await import('./js/audio-engine.js')).seekAbs(7.5));
+  await page.waitForTimeout(300);
+  await page.click('#prev'); // 3.5 s into chapter 2 → its start
+  await page.waitForFunction(() => Math.abs(window.folioAudio.audio.currentTime - 4) < 0.3);
+  // chapter sheet
+  await page.click('#chapters');
+  await page.waitForSelector('#ch-sheet.open'); await page.waitForTimeout(300);
+  const items = await page.$$eval('#ch-list li', l => l.map(li => [li.querySelector('.grow').textContent, li.querySelector('.muted').textContent, li.classList.contains('current')]));
+  assert.deepEqual(items, [['Ievads', '00:00:00', false], ['Otrā nodaļa', '00:00:04', true], ['Beigas', '00:00:08', false]]);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'player-chapters.png') });
+  await page.click('#ch-list li >> text=Beigas');
+  await page.waitForFunction(() => document.querySelector('#chapter-of').textContent === '3. nodaļa no 3');
+  assert.ok(!(await page.$eval('#ch-sheet', e => e.classList.contains('open'))));
+  // the stored source has the chapters with absolute starts
+  const ch = await page.evaluate(async () => (await (await import('./js/db.js')).sources.get(window.folioAudio.state.source.id)).chapters);
+  assert.deepEqual(ch.map(c => [c.title, c.file, c.t, c.abs].map(x => typeof x === 'number' ? Math.round(x) : x)), [['Ievads', 0, 0, 0], ['Otrā nodaļa', 0, 4, 4], ['Beigas', 0, 8, 8]]);
+  await context.close();
+});
+
+test('player: speed sheet (0.8–2.5, 0.05 steps, chips) remembered per book', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.chQt], 1);
+  await addFiles(page, [fx.b1, fx.b2], 2);
+  const open = async label => { await page.goto(BASE + '#/library'); await ready(page); await page.click(`.tile[aria-label^="${label}"]`); await ready(page); await page.waitForFunction(l => window.folioAudio.state.source?.title === l && window.folioAudio.audio.readyState >= 1, label); };
+  await open('Nodaļu grāmata');
+  await page.click('#rate'); await page.waitForSelector('#speed-sheet.open'); await page.waitForTimeout(300);
+  assert.equal(await page.textContent('#speed-value'), '1×');
+  assert.deepEqual(await page.$eval('#speed-range', i => [i.min, i.max, i.step]), ['0.8', '2.5', '0.05']);
+  assert.deepEqual(await page.$$eval('#speed-chips .chip', c => c.map(x => x.textContent)), ['1×', '1,25×', '1,5×', '1,75×', '2×']);
+  await page.click('#speed-chips [data-rate="1.5"]');
+  await page.waitForFunction(() => window.folioAudio.audio.playbackRate === 1.5);
+  assert.equal(await page.getAttribute('#speed-chips [data-rate="1.5"]', 'aria-pressed'), 'true');
+  await page.click('#speed-inc'); await page.click('#speed-inc');
+  await page.waitForFunction(() => document.querySelector('#speed-value').textContent === '1,6×');
+  await page.$eval('#speed-range', i => { i.value = '2.5'; i.dispatchEvent(new Event('input')); });
+  await page.click('#speed-inc');
+  assert.equal(await page.evaluate(() => window.folioAudio.audio.playbackRate), 2.5, 'max 2.5');
+  await page.$eval('#speed-range', i => { i.value = '0.8'; i.dispatchEvent(new Event('input')); });
+  await page.click('#speed-dec');
+  assert.equal(await page.evaluate(() => window.folioAudio.audio.playbackRate), 0.8, 'min 0.8');
+  await page.click('#speed-chips [data-rate="1.75"]');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'player-speed.png') });
+  await page.click('#speed-sheet [data-close]');
+  assert.equal(await page.textContent('#rate-val'), '1,75×');
+  await open('Testa audiogrāmata');
+  await page.click('#rate'); await page.waitForSelector('#speed-sheet.open');
+  await page.click('#speed-chips [data-rate="1.25"]');
+  await page.click('#speed-sheet [data-close]');
+  await page.reload(); await ready(page);
+  await open('Nodaļu grāmata');
+  assert.equal(await page.evaluate(() => window.folioAudio.audio.playbackRate), 1.75, 'book A keeps 1.75');
+  await open('Testa audiogrāmata');
+  assert.equal(await page.evaluate(() => window.folioAudio.audio.playbackRate), 1.25, 'book B keeps 1.25');
+  await context.close();
+});
+
+test('player: sleep timer sheet — minutes, end of chapter, fade, pause does not cancel', async () => {
+  const { context, page } = await openAudiobook([fx.chQt]);
+  await page.click('#sleep'); await page.waitForSelector('#sleep-sheet.open'); await page.waitForTimeout(300);
+  assert.deepEqual(await page.$$eval('#sleep-list [data-sleep]', b => b.map(x => x.textContent.trim())), ['Izslēgts', '15 min', '30 min', '45 min', '60 min', 'Līdz nodaļas beigām']);
+  await page.click('[data-sleep="30"]');
+  assert.equal(await page.textContent('#sleep-val'), '30 min');
+  await page.click('#play'); await page.waitForTimeout(300); await page.click('#play');
+  assert.equal(await page.evaluate(() => window.folioAudio.state.sleep?.minutes), 30, 'manual pause keeps the timer');
+  // time runs out: fades during the last 10 s, then pauses and switches off
+  await page.evaluate(() => { window.folioAudio.state.sleep.until = Date.now() + 5000; });
+  await page.click('#play');
+  await page.waitForFunction(() => window.folioAudio.audio.volume < 0.6, null, { timeout: 4000 });
+  await page.waitForFunction(() => window.folioAudio.audio.paused && !window.folioAudio.state.sleep, null, { timeout: 8000 });
+  assert.equal(await page.evaluate(() => window.folioAudio.audio.volume), 1, 'volume restored');
+  assert.equal(await page.textContent('#sleep-val'), 'Izslēgts');
+  // end of chapter: start at 2 s in chapter 1 → stops at 4 s
+  await page.evaluate(async () => (await import('./js/audio-engine.js')).seekAbs(2));
+  await page.click('#sleep'); await page.waitForSelector('#sleep-sheet.open'); await page.waitForTimeout(300);
+  await page.click('[data-sleep="chapter"]');
+  assert.equal(await page.textContent('#sleep-val'), 'Nodaļas beigas');
+  await page.click('#play');
+  await page.waitForFunction(() => window.folioAudio.audio.paused, null, { timeout: 6000 });
+  const t = await absNow(page);
+  assert.ok(t > 3.6 && t < 4.3, 'stopped at the chapter end: ' + t);
+  // cancel via the sheet
+  await page.click('#sleep'); await page.waitForSelector('#sleep-sheet.open'); await page.waitForTimeout(300);
+  await page.click('[data-sleep="15"]');
+  await page.click('#sleep'); await page.waitForSelector('#sleep-sheet.open'); await page.waitForTimeout(300);
+  assert.equal(await page.getAttribute('[data-sleep="15"]', 'aria-pressed'), 'true');
+  await page.click('[data-sleep="0"]');
+  assert.equal(await page.evaluate(() => window.folioAudio.state.sleep), null);
+  await context.close();
+});
+
+test('player: note sheet — pauses, −10 s, preview last 10 s, tags (+ custom), N key, cancel resumes', async () => {
+  const { context, page } = await openAudiobook([fx.b1, fx.b2, fx.b3]);
+  await page.evaluate(async () => (await import('./js/audio-engine.js')).seekAbs(10.5));
+  await page.click('#play');
+  await page.waitForFunction(() => window.folioAudio.audio.currentTime > 2.8, null, { timeout: 5000 }); // ≈ 11 s in the book
+  await page.keyboard.press('n');
+  await page.waitForSelector('#note-sheet.open'); await page.waitForTimeout(300);
+  assert.ok(await page.evaluate(() => window.folioAudio.audio.paused), 'pauses');
+  const captured = await absNow(page);
+  assert.equal(await page.textContent('#note-time'), `00:00:${String(Math.floor(captured)).padStart(2, '0')}`);
+  assert.match(await page.textContent('#note-where'), /3\. nodaļa · atskaņošana apturēta/);
+  assert.match(await page.textContent('.dictation'), /Ierunā ar tastatūras mikrofonu, saprot latviski/);
+  assert.deepEqual(await page.$$eval('#note-tags .chip', c => c.map(x => x.textContent)), ['#ideja', '#citāts', '#darbam', '+ cita']);
+  // −10 s
+  await page.click('#note-minus10');
+  assert.equal(await page.textContent('#note-time'), `00:00:0${Math.floor(captured - 10)}`);
+  await page.click('#note-minus10');
+  assert.equal(await page.textContent('#note-time'), '00:00:00', 'not below 0');
+  // back to the captured time for the preview: cancel and reopen
+  await page.click('#note-cancel');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused, null, { timeout: 3000 });
+  await page.waitForTimeout(400);
+  await page.click('#note');
+  await page.waitForSelector('#note-sheet.open'); await page.waitForTimeout(300);
+  const cap2 = await absNow(page);
+  // preview: plays the 10 s before, stops at the captured point
+  await page.evaluate(() => { window.__t0 = performance.now(); });
+  await page.click('#note-preview');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused);
+  const startAt = await absNow(page);
+  assert.ok(Math.abs(startAt - (cap2 - 10)) < 0.6, `preview starts 10 s earlier (${startAt} vs ${cap2})`);
+  assert.match(await page.textContent('#note-where'), /klausās pēdējās 10 s/);
+  await page.evaluate(() => { window.folioAudio.audio.playbackRate = 2.5; }); // speed the test up
+  await page.waitForFunction(() => window.folioAudio.audio.paused, null, { timeout: 10000 });
+  assert.ok(Math.abs((await absNow(page)) - cap2) < 0.5, 'preview stops at the captured point');
+  await page.evaluate(() => { window.folioAudio.audio.playbackRate = 1; });
+  // tags: select one, add a custom one
+  await page.click('[data-tag="ideja"]');
+  await page.click('#tag-add');
+  await page.fill('#tag-input', '#mans tags');
+  await page.press('#tag-input', 'Enter');
+  await page.waitForSelector('[data-tag="mans-tags"][aria-pressed="true"]');
+  await page.fill('#note-text', 'Sistēma 2 nogurst');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'player-note.png') });
+  await page.click('#note-save');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  const n = await page.evaluate(async () => (await (await import('./js/db.js')).annotations.bySource(window.folioAudio.state.source.id))[0]);
+  assert.equal(n.comment, 'Sistēma 2 nogurst');
+  assert.deepEqual(n.tags, ['ideja', 'mans-tags']);
+  assert.equal(n.pos.file, 2); assert.ok(Math.abs(n.pos.t + 8 - cap2) < 0.3, 'position = captured point ' + JSON.stringify(n.pos));
+  assert.equal(n.chapter, 'Trešā daļa');
+  // the custom tag is offered next time
+  await page.keyboard.press('N');
+  await page.waitForSelector('#note-sheet.open');
+  assert.ok(await page.isVisible('[data-tag="mans-tags"]'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#note-sheet').classList.contains('open'));
+  // notes screen shows the tags
+  await page.click('#notes-link'); await ready(page);
+  assert.match(await page.textContent('.note-tags'), /#ideja.*#mans-tags/);
+  await context.close();
+});
+
+test('audio: Media Session (chapter-aware prev/next, −15/+30, whole-book position, cover art), 2 s rewind after a long pause', async () => {
+  const init = () => {
+    window.__ms = { handlers: {}, pos: [] };
+    const ms = navigator.mediaSession;
+    const orig = ms.setActionHandler.bind(ms), origPos = ms.setPositionState?.bind(ms);
+    ms.setActionHandler = (a, h) => { window.__ms.handlers[a] = h; return orig(a, h); };
+    ms.setPositionState = p => { window.__ms.pos.push(p); return origPos?.(p); };
+  };
+  const { context, page } = await openAudiobook([fx.b1, fx.b2, fx.b3], { init });
+  const h = await page.evaluate(() => Object.keys(window.__ms.handlers).sort());
+  for (const a of ['nexttrack', 'pause', 'play', 'previoustrack', 'seekbackward', 'seekforward', 'seekto']) assert.ok(h.includes(a), 'handler ' + a);
+  const call = (a, d = {}) => page.evaluate(([a, d]) => window.__ms.handlers[a](d), [a, d]);
+  await call('nexttrack');
+  await page.waitForFunction(() => window.folioAudio.state.idx === 1);
+  await call('seekforward');            // +30 clamps to the end of the book (12 s)
+  await page.waitForTimeout(300);
+  assert.ok((await absNow(page)) > 11.5);
+  await call('seekto', { seekTime: 5 }); // absolute over the whole book → file 2, 1 s
+  await page.waitForFunction(() => window.folioAudio.state.idx === 1 && Math.abs(window.folioAudio.audio.currentTime - 1) < 0.2);
+  await call('seekbackward');            // −15 → 0
+  await page.waitForFunction(() => window.folioAudio.state.idx === 0 && window.folioAudio.audio.currentTime < 0.2);
+  await call('nexttrack'); await page.waitForFunction(() => window.folioAudio.state.idx === 1);
+  await page.waitForTimeout(300);
+  const p = await page.evaluate(() => window.__ms.pos.at(-1));
+  assert.ok(Math.abs(p.duration - 12) < 0.3 && Math.abs(p.position - 4) < 0.3, 'position state over the whole book ' + JSON.stringify(p));
+  await call('previoustrack');           // < 3 s into chapter 2 → chapter 1
+  await page.waitForFunction(() => window.folioAudio.state.idx === 0);
+  const meta = await page.evaluate(() => ({ t: navigator.mediaSession.metadata.title, al: navigator.mediaSession.metadata.album, ar: navigator.mediaSession.metadata.artist, art: navigator.mediaSession.metadata.artwork[0]?.src.slice(0, 22) }));
+  assert.deepEqual(meta, { t: 'Pirmā daļa', al: 'Testa audiogrāmata', ar: 'Jānis Lasītājs', art: 'data:image/png;base64,' });
+  // resume after > 1 min pause rewinds 2 s; a short pause does not
+  await page.evaluate(async () => (await import('./js/audio-engine.js')).seekAbs(3));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.folioAudio.state.pausedAt = Date.now() - 5000; });
+  await page.click('#play'); await page.waitForTimeout(100); await page.click('#play');
+  await page.waitForFunction(() => window.folioAudio.audio.paused);
+  await page.waitForTimeout(200); // let the async 'pause' event set pausedAt before we backdate it
+  assert.ok((await absNow(page)) >= 2.95, 'short pause: no rewind');
+  const before = await absNow(page);
+  await page.evaluate(() => { window.folioAudio.state.pausedAt = Date.now() - 61000; });
+  await page.click('#play');
+  await page.waitForTimeout(50);
+  const after = await absNow(page);
+  assert.ok(after < before - 1.7 && after > before - 2.3, `rewound 2 s (${before} → ${after})`);
+  // position saved on pause / visibilitychange
+  await page.click('#play');
+  await page.waitForTimeout(300);
+  const saved = await page.evaluate(async () => (await (await import('./js/db.js')).sources.get(window.folioAudio.state.source.id)).progress);
+  assert.ok(Math.abs(saved.pos.t - Number(await page.evaluate(() => window.folioAudio.audio.currentTime))) < 0.3);
+  assert.equal(saved.reason, 'pause');
   await context.close();
 });
 
@@ -1016,7 +1368,7 @@ const assertScrolls = (r, what) => {
   if (r.sheetH != null) assert.ok(r.sheetH <= r.vh * 0.81 + 1 && r.ch < r.sheetH, `${what}: bounded inside its sheet ${JSON.stringify(r)}`);
 };
 
-test('scrolling: reader contents (40 chapters), player chapters, library and settings pages', async () => {
+test('scrolling: reader contents (40 chapters), player chapters/speed/sleep/note sheets, library and settings pages', async () => {
   const { context, page } = await openIn('foliate', fx.many);
   await openContents(page);
   assertScrolls(await scrollInfo(page, '#toc-list'), 'reader contents list');
@@ -1034,7 +1386,29 @@ test('scrolling: reader contents (40 chapters), player chapters, library and set
   await page.click('#chapters');
   await page.waitForSelector('#ch-sheet.open'); await page.waitForTimeout(300);
   assertScrolls(await scrollInfo(page, '#ch-list'), 'player chapter list');
-  await page.click('#ch-close');
+  await page.click('#ch-sheet [data-close]');
+
+  // the other player sheets (speed, sleep, note): on a short screen each sheet scrolls by itself, ≤ 90% of the viewport
+  await page.setViewportSize({ width: 393, height: 260 }); // e.g. landscape / big text: content taller than the sheet
+  for (const [btn, sheet] of [['#rate', '#speed-sheet'], ['#sleep', '#sleep-sheet'], ['#note', '#note-sheet']]) {
+    await page.click(btn);
+    await page.waitForSelector(sheet + '.open'); await page.waitForTimeout(300);
+    const r = await page.$eval(sheet, el => {
+      const oy = getComputedStyle(el).overflowY, before = el.scrollTop;
+      el.scrollTop = 120;
+      const res = { oy, ch: el.clientHeight, sh: el.scrollHeight, moved: el.scrollTop - before, vh: innerHeight, bottom: el.getBoundingClientRect().bottom };
+      el.scrollTop = before;
+      return res;
+    });
+    assert.ok(['auto', 'scroll'].includes(r.oy) && r.sh > r.ch && r.moved > 0, `${sheet} scrolls ${JSON.stringify(r)}`);
+    assert.ok(r.ch <= r.vh * 0.9 + 1, `${sheet} fits in 90% of the screen ${JSON.stringify(r)}`);
+    await page.click(sheet + (sheet === '#note-sheet' ? ' #note-cancel' : ' [data-close]'));
+    await page.waitForFunction(s => !document.querySelector(s).classList.contains('open'), sheet);
+  }
+  // the chapter list on the short screen too
+  await page.click('#chapters'); await page.waitForSelector('#ch-sheet.open'); await page.waitForTimeout(300);
+  assertScrolls(await scrollInfo(page, '#ch-list'), 'player chapter list (short screen)');
+  await page.click('#ch-sheet [data-close]');
 
   // pages themselves scroll (document), with enough content
   await page.setViewportSize({ width: 393, height: 400 });
@@ -1071,7 +1445,9 @@ test('real book (local only): foliate opens it, pages 20 times without stalls, j
     const act = () => i % 3 === 2 ? swipe(page, cdp, vw * 0.8, vw * 0.2, 450) : page.touchscreen.tap(vw - 15, 450);
     await act();
     try { c = await expectTurn(page, c, `turn ${i + 1}`); }
-    catch { ignored++; await page.waitForTimeout(1000); await act(); c = await expectTurn(page, c, `turn ${i + 1} (retry)`); }
+    catch { ignored++; await page.waitForTimeout(1000); await act();
+      try { c = await expectTurn(page, c, `turn ${i + 1} (retry)`); }
+      catch (e) { console.log('DIAG', JSON.stringify(await page.evaluate(([x]) => { const el = document.elementFromPoint(x, 450); const r = window.folioEpub.engine.view.renderer; return { chrome: document.body.dataset.chrome, el: el?.tagName + '#' + el?.id + '.' + el?.className, loc: window.folioEpub.location, page: r.page, pages: r.pages, start: r.start, size: r.size, viewSize: r.viewSize }; }, [vw - 15]))); throw e; } }
     times.push(Date.now() - st - 400);
   }
   times.sort((a, b) => a - b);

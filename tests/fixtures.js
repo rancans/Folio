@@ -457,6 +457,19 @@ function taggedM4b(name) {
   return out;
 }
 
+// M4B with 3 chapters (0–4 s "Ievads", 4–8 s "Otrā nodaļa", 8–12 s "Beigas"); moov is written at the end.
+// ffmpeg writes both a Nero `chpl` atom and a QuickTime chapter text track; `-movflags disable_chpl` → text track only.
+function chapteredM4b(name, qtOnly) {
+  const out = path.join(DIR, name);
+  if (fs.existsSync(out)) return out;
+  const meta = path.join(DIR, 'chapters.ffmeta');
+  fs.writeFileSync(meta, ';FFMETADATA1\ntitle=Nodaļu grāmata\nalbum=Nodaļu grāmata\nartist=Ilze Stāstniece\n' +
+    [['Ievads', 0], ['Otrā nodaļa', 4000], ['Beigas', 8000]].map(([t, s]) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${s}\nEND=${s + 4000}\ntitle=${t}\n`).join(''));
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=400:duration=12', '-i', meta,
+    '-map', '0:a', '-map_metadata', '1', '-c:a', 'aac', '-b:a', '48k', ...(qtOnly ? ['-movflags', 'disable_chpl'] : []), '-f', 'ipod', out]);
+  return out;
+}
+
 async function make() {
   fs.mkdirSync(DIR, { recursive: true });
   return {
@@ -474,6 +487,8 @@ async function make() {
     b1: taggedMp3('book-01.mp3', 4, 330, 'Pirmā daļa', true),
     b2: taggedMp3('book-02.mp3', 4, 440, 'Otrā daļa', false),
     m4b: taggedM4b('tagged.m4b'),
+    chBoth: chapteredM4b('chapters-both.m4b', false),
+    chQt: chapteredM4b('chapters-qt.m4b', true),
     b3: taggedMp3('book-03.mp3', 4, 550, 'Trešā daļa', false),
   };
 }

@@ -1,4 +1,4 @@
-# Folio · fāze 1
+# Folio · fāze 2
 
 Personīga lasīšanas un klausīšanās lietotne iPhone tālrunim (PWA, instalē caur Safari → “Pievienot sākuma ekrānam”). Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu, darbojas bezsaistē.
 
@@ -21,7 +21,8 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `js/db.js` – IndexedDB `folio-app` (shēma 1): `sources`, `files`, `annotations`, `settings` (+ `blobs` – rezerves vieta failu baitiem). Lauku apraksts faila sākumā.
 - `js/store.js` – failu baiti OPFS (vai IndexedDB), rakstīti 4 MB gabalos.
 - `js/import.js` – “+”: katrs EPUB → grāmata (nosaukums, autors, vāks no grāmatas); visi kopā izvēlētie audio faili → viena audiogrāmata (kārtoti pēc nosaukuma; nosaukums/autors/vāks no ID3 vai MP4 birkām, citādi no failu nosaukumiem un krāsains vāks).
-- `js/audio-engine.js` – viens `<audio>` visai lietotnei (atskaņošana turpinās, pārejot starp ekrāniem), Media Session, pozīcijas saglabāšana.
+- `js/audio-engine.js` – viens `<audio>` visai lietotnei (atskaņošana turpinās, pārejot starp ekrāniem), nodaļas, ātrums, miega taimeris, Media Session, pozīcijas saglabāšana (ik 5 s, pauzē, aizverot/paslēpjot lietotni).
+- `js/furthest.js` – “tālākās vietas” noteikums: vieta kļūst par tālāko tikai pēc ≥ 60 s (iestatījums `furthestThresholdSec`) nepārtrauktas klausīšanās; pārlēcieni, nodaļu maiņa un ātruma maiņa sāk skaitīšanu no jauna, bet tālāko vietu nekustina. Laiks skaitīts audio sekundēs (60 s pie 2× = 30 s pulksteņa laika); pauze skaitīšanu nepārtrauc.
 - `js/screens/` – bibliotēka, lasītājs (0.0.4 lasītājs: Saturs, pāriet uz lapu, nolaižamā josla), atskaņotājs, piezīmes, iestatījumi, mini atskaņotājs.
 - `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi; nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
 
@@ -41,6 +42,16 @@ Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc si
 - [ ] Aizver lietotni pilnībā, atver vēlreiz: vai viss saglabājies (faili, pozīcijas, piezīmes)?
 - [ ] Lidmašīnas režīmā: vai lietotne atveras, grāmata atveras, audio skan?
 - [ ] Iestatījumi: “Pastāvīga krātuve” – Jā/Nē? Tumšais režīms (sistēmas iestatījums) izskatās labi?
+
+## Fāze 2 (audio) – pārbaude iPhone
+
+- [ ] Pievieno `.m4b` ar nodaļām: vai galvenē “3. nodaļa no 38”, nodaļu saraksts pareizs, ⏮/⏭ lec pa nodaļām?
+- [ ] **Bloķēts ekrāns 30 min ar nodaļām**: atskaņo, bloķē ekrānu. Vai skan visas 30 min (arī pārejot uz nākamo failu/nodaļu)? Bloķētajā ekrānā: nosaukums = nodaļa, vāks, ⏮/⏭ = iepriekšējā/nākamā nodaļa, −15/+30, laika josla rāda visas grāmatas garumu?
+- [ ] **Tālākā vieta pēc pārlēciena uz priekšu**: paklausies > 1 min (zaļā atzīme parādās), tad pārlec 1 h uz priekšu un paklausies < 1 min, atgriezies sākumā. Vai “Uz tālāko vietu” ved uz veco vietu (ne uz pārlēciena vietu)? Pēc > 1 min klausīšanās jaunajā vietā – vai tālākā vieta pārvietojas?
+- [ ] **Miega taimeris ar bloķētu ekrānu**: ieslēdz 15 min (un “Līdz nodaļas beigām”), bloķē ekrānu. Vai apstājas laikā? (iOS ignorē `audio.volume`, tāpēc pakāpeniskā apklušana iPhone nedarbojas – skaņa vienkārši apstājas.) Vai pauze ar roku taimeri neatceļ?
+- [ ] Ātrums: vai katrai grāmatai atceras savu? Piezīme: vai “Klausīties pēdējās 10 s” atskaņo un apstājas, diktēšana (🎤 tastatūrā) darbojas?
+- [ ] Pēc > 1 min pauzes, atsākot atskaņošanu, ieraksts patin atpakaļ 2 s – vai tas ir ērti?
+- [ ] Aizver lietotni klausīšanās laikā (pārslēdz uz citu lietotni un “izmet”): vai pozīcija saglabājusies (ne vairāk kā ~5 s zudums)?
 
 ## iPhone pārbaudes saraksts (fāze 0, `lab/`)
 

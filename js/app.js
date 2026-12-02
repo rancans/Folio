@@ -25,6 +25,7 @@ let current = null, seq = 0;
 const view = $('#view');
 async function render() {
   const my = ++seq;
+  document.body.dataset.ready = ''; // synchronously, so nothing sees the previous screen as ready
   const r = parseHash();
   if (!location.hash || !routes[location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]]) {
     history.replaceState(null, '', '#/library');
@@ -32,7 +33,6 @@ async function render() {
   const mod = await routes[r.name]();
   if (my !== seq) return; // a newer navigation won
   try { await current?.cleanup?.(); } catch (e) { console.warn('cleanup', e); }
-  document.body.dataset.ready = '';
   view.replaceChildren();
   document.body.dataset.route = r.name;
   window.scrollTo(0, 0);
@@ -48,7 +48,7 @@ async function render() {
     el.innerHTML = `<div class="empty"><h2>Kļūda</h2><p class="muted"></p><a class="btn" href="#/library">Uz bibliotēku</a></div>`;
     el.querySelector('p').textContent = e.message;
   }
-  if (my === seq) document.body.dataset.ready = '1';
+  if (my === seq) { document.body.dataset.readyHash = location.hash; document.body.dataset.ready = '1'; }
 }
 window.addEventListener('hashchange', render);
 

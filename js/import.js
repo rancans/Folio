@@ -154,6 +154,83 @@ export async function readMp4(file) {
       else out[key] = new TextDecoder().decode(payload).trim();
     }
   }
+  // chapters: Nero `chpl` (moov/udta/chpl) and/or a QuickTime chapter text track (trak/tref/chap)
+  const nero = udta && find(children(moov, udta.start, udta.end), 'chpl');
+  const neroChapters = nero ? parseChpl(moov, nero) : [];
+  const qtChapters = await readQtChapters(file, moov, top, children, find).catch(e => { console.warn('qt chapters', e); return []; });
+  out.chapterSources = { chpl: neroChapters.length, qt: qtChapters.length };
+  out.chapters = neroChapters.length ? neroChapters : qtChapters;
+  return out;
+}
+
+const u64 = (b, o) => u32(b, o) * 2 ** 32 + u32(b, o + 4);
+
+/** Nero chapter list: version(1) flags(3) [reserved(4) if version 1] count(1) {start(8, 100 ns) len(1) title} */
+export function parseChpl(b, box) {
+  let p = box.start;
+  const version = b[p]; p += 4;
+  if (version === 1) p += 4;
+  const n = b[p]; p += 1;
+  const out = [];
+  for (let i = 0; i < n && p + 9 <= box.end; i++) {
+    const start = u64(b, p) / 1e7; p += 8;
+    const len = b[p]; p += 1;
+    const title = new TextDecoder().decode(b.subarray(p, p + len)).trim(); p += len;
+    out.push({ title, start });
+  }
+  return out;
+}
+
+/** QuickTime chapter track: the audio track's tref/chap points at a text track whose samples are the titles. */
+async function readQtChapters(file, moov, top, children, find) {
+  const traks = top.filter(x => x.type === 'trak').map(t => {
+    const kids = children(moov, t.start, t.end);
+    const tkhd = find(kids, 'tkhd');
+    const id = tkhd ? u32(moov, tkhd.start + (moov[tkhd.start] === 1 ? 20 : 12)) : null;
+    const tref = find(kids, 'tref'), chap = tref && find(children(moov, tref.start, tref.end), 'chap');
+    const chapIds = chap ? Array.from({ length: (chap.end - chap.start) / 4 }, (_, i) => u32(moov, chap.start + i * 4)) : [];
+    return { id, kids, chapIds };
+  });
+  const ref = traks.find(t => t.chapIds.length)?.chapIds[0];
+  const tr = ref != null && traks.find(t => t.id === ref);
+  if (!tr) return [];
+  const mdia = find(tr.kids, 'mdia'); if (!mdia) return [];
+  const mk = children(moov, mdia.start, mdia.end);
+  const mdhd = find(mk, 'mdhd');
+  const scale = u32(moov, mdhd.start + (moov[mdhd.start] === 1 ? 20 : 12));
+  const minf = find(mk, 'minf'), stbl = minf && find(children(moov, minf.start, minf.end), 'stbl');
+  if (!stbl || !scale) return [];
+  const sk = children(moov, stbl.start, stbl.end);
+  const box = t => find(sk, t);
+  // sample times
+  const stts = box('stts'), times = [];
+  for (let i = 0, n = u32(moov, stts.start + 4), t = 0, p = stts.start + 8; i < n; i++, p += 8) {
+    const count = u32(moov, p), delta = u32(moov, p + 4);
+    for (let k = 0; k < count; k++) { times.push(t / scale); t += delta; }
+  }
+  // sample sizes
+  const stsz = box('stsz'), fixed = u32(moov, stsz.start + 4), count = u32(moov, stsz.start + 8);
+  const sizes = Array.from({ length: count }, (_, i) => fixed || u32(moov, stsz.start + 12 + i * 4));
+  // chunk offsets + samples per chunk → sample offsets
+  const stco = box('stco'), co64 = box('co64');
+  const offsets = stco ? Array.from({ length: u32(moov, stco.start + 4) }, (_, i) => u32(moov, stco.start + 8 + i * 4))
+    : co64 ? Array.from({ length: u32(moov, co64.start + 4) }, (_, i) => u64(moov, co64.start + 8 + i * 8)) : [];
+  const stsc = box('stsc'), runs = [];
+  for (let i = 0, n = u32(moov, stsc.start + 4); i < n; i++) runs.push({ first: u32(moov, stsc.start + 8 + i * 12), per: u32(moov, stsc.start + 12 + i * 12) });
+  const sampleOffsets = [];
+  for (let c = 0, s = 0; c < offsets.length && s < count; c++) {
+    const run = runs.filter(r => r.first <= c + 1).at(-1);
+    let off = offsets[c];
+    for (let k = 0; k < (run?.per ?? 1) && s < count; k++, s++) { sampleOffsets.push(off); off += sizes[s]; }
+  }
+  const out = [];
+  for (let i = 0; i < Math.min(count, 2000); i++) {
+    const b = await readBytes(file, sampleOffsets[i], Math.min(sizes[i], 1024));
+    const len = (b[0] << 8) | b[1];
+    const raw = b.subarray(2, 2 + len);
+    const title = raw[0] === 0xFE && raw[1] === 0xFF ? new TextDecoder('utf-16be').decode(raw.subarray(2)) : new TextDecoder().decode(raw);
+    out.push({ title: title.trim(), start: times[i] ?? 0 });
+  }
   return out;
 }
 
@@ -243,13 +320,29 @@ export async function importFiles(fileList, onProgress = () => {}) {
       const durationSec = tags[i].durationSec ?? await probeDuration(f, mimeFor(f.name, f.type));
       recs.push(await copy(f, sourceId, i, { durationSec, title: tags[i].title || stripExt(f.name) }));
     }
-    let t = 0;
-    const chapters = recs.map((r, i) => { const c = { title: r.title, file: i, start: t }; t += r.durationSec ?? 0; return c; });
+    const chapters = buildChapters(recs, tags);
+    const t = recs.reduce((n, r) => n + (r.durationSec ?? 0), 0);
     const known = recs.every(r => r.durationSec);
     created.push(await sources.add({ id: sourceId, kind: 'audiobook', title, author, coverBlob: coverRaw ? await shrinkCover(coverRaw) : null,
       fileIds: recs.map(r => r.id), durationSec: known ? t : null, chapters }));
   }
   return { created, skipped };
+}
+
+/**
+ * Chapters of an audiobook: {title, file, t (s in that file), abs (s in the book)}.
+ * Files with embedded chapters (m4b/m4a) contribute those; other files are one chapter each.
+ */
+export function buildChapters(recs, tags) {
+  const out = [];
+  let fileStart = 0;
+  for (const [i, r] of recs.entries()) {
+    const own = (tags[i]?.chapters ?? []).filter(c => r.durationSec == null || c.start < r.durationSec);
+    if (own.length) for (const [k, c] of own.entries()) out.push({ title: c.title || `${k + 1}. nodaļa`, file: i, t: c.start, abs: fileStart + c.start });
+    else out.push({ title: r.title, file: i, t: 0, abs: fileStart });
+    fileStart += r.durationSec ?? 0;
+  }
+  return out;
 }
 
 /** Delete a source's files; keepNotes → leave a tombstone so kept notes still know their book. */
