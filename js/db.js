@@ -10,9 +10,11 @@
 //                 reader?: ebook look {font: %, lh: 0..2, margin: 0..2, hideScans} (theme is the global setting)
 //                 chapters (audiobook): [{title, file, t, abs}] (0.1.0 records: {title, file, start})
 //                 removedAt: the source was deleted but its notes were kept (tombstone, hidden in the library)
+//                 orphan: restored from a backup without its file ("Trūkst fails"); relinked when the file is added
+//                 lastExportedAt: last Obsidian/JSON export of its notes
 //   files        {id, sourceId, order, name, mime, size, durationSec?, backend: 'opfs-writable'|'opfs-worker'|'idb'}
 //                 the bytes live in store.js (OPFS file named by id, or the `blobs` store below)
-//   annotations  {id, sourceId, type: 'note'|'highlight'|'bookmark', pos, quote?, comment, tags[], chapter?, page?,
+//   annotations  {id, sourceId, type: 'note'|'highlight'|'bookmark', pos, quote?, comment, tags[], chapter?, page?, fraction?,
 //                 createdAt, updatedAt, deleted?}
 //   settings     {key, value}
 //   blobs        IndexedDB fallback for file bytes (out-of-line key = file id)
@@ -91,6 +93,7 @@ export const sources = {
     return src;
   },
   put: src => tx('sources', 'readwrite', s => s.sources.put(src)),
+  remove: id => tx('sources', 'readwrite', s => s.sources.delete(id)),
   /** read-modify-write in one transaction; fn may mutate and/or return the new record */
   update: (id, fn) => tx('sources', 'readwrite', async s => {
     const cur = await wrap(s.sources.get(id));
@@ -135,6 +138,7 @@ export const annotations = {
     const a = { id: data.id ?? newId('a-'), sourceId: data.sourceId, type: data.type ?? 'note', pos: data.pos,
       quote: data.quote ?? '', comment: data.comment ?? '', tags: data.tags ?? [], chapter: data.chapter ?? '',
       ...(data.page != null ? { page: String(data.page) } : {}),
+      ...(data.fraction != null ? { fraction: data.fraction } : {}),   // ebook: place in the book (0..1) for export labels
       createdAt: data.createdAt ?? t, updatedAt: t };
     await tx('annotations', 'readwrite', s => s.annotations.add(a));
     return a;
@@ -146,6 +150,8 @@ export const annotations = {
     s.annotations.put(next);
     return next;
   }),
+  /** store a whole record as is (backup import, relinking) */
+  put: a => tx('annotations', 'readwrite', s => s.annotations.put(a)),
   /** soft delete (kept for sync/export history); purge() removes for real */
   remove: id => annotations.update(id, { deleted: true }),
   purge: id => tx('annotations', 'readwrite', s => s.annotations.delete(id)),
@@ -163,6 +169,9 @@ export const DEFAULTS = {
   readerHideScans: false,
   readerTheme: 'light',     // phase 3: 'light' | 'sepia' | 'dark' (global); size/spacing/margins are per book
   notesSort: 'place',       // notes screen: 'place' | 'time'
+  obsidianVault: 'Max',     // phase 5: vault for obsidian://new
+  lastBackupAt: null,       // phase 5: last full backup (ISO)
+  backupBannerUntil: null,  // phase 5: reminder dismissed until (ISO)
   audioRate: 1,
 };
 export const settings = {
@@ -171,6 +180,8 @@ export const settings = {
     return r ? r.value : DEFAULTS[key];
   },
   set: (key, value) => tx('settings', 'readwrite', s => s.settings.put({ key, value })),
+  /** the stored value, or undefined when the key was never set (defaults not applied) */
+  async stored(key) { const r = await tx('settings', 'readonly', s => s.settings.get(key)); return r ? r.value : undefined; },
   async all() {
     const rows = await tx('settings', 'readonly', s => s.settings.getAll());
     return { ...DEFAULTS, ...Object.fromEntries(rows.map(r => [r.key, r.value])) };

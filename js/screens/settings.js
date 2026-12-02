@@ -1,7 +1,10 @@
-// Settings (#/settings) – minimal in phase 1: storage, version, furthest-position threshold.
+// Settings (#/settings): storage, backup (phase 5), Obsidian vault, playback, about.
 import { $, fmtBytes, toast, isStandalone, icon, VERSION } from '../ui.js';
 import * as store from '../store.js';
 import { settings, stats, SCHEMA_VERSION } from '../db.js';
+import { esc } from '../ui.js';
+import { runBackup, importBackup, missingFiles } from '../backup.js';
+import { when } from './notes.js';
 
 export async function mount(el) {
   el.innerHTML = `
@@ -16,6 +19,22 @@ export async function mount(el) {
       <button type="button" class="cell cell-btn" id="persist">Pieprasīt pastāvīgu krātuvi</button>
     </div>
     <p class="group-foot">Pastāvīgu krātuvi iOS piešķir instalētai lietotnei (sākuma ekrānā). Bez tās iOS var izdzēst failus, ja lietotne netiek ilgi atvērta.</p>
+    <div class="section-title">Rezerves kopija</div>
+    <div class="group" id="backup-group">
+      <button type="button" class="cell cell-btn" id="backup-export">Eksportēt visu</button>
+      <button type="button" class="cell cell-btn" id="backup-import">Importēt rezervi</button>
+      <div class="cell"><span>Pēdējā rezerves kopija</span><span class="val" id="backup-last">…</span></div>
+    </div>
+    <input type="file" id="backup-input" accept="application/json,.json" hidden>
+    <p class="group-foot">Viens JSON fails ar visām piezīmēm (arī dzēstajām), grāmatu sarakstu un iestatījumiem – bez pašiem grāmatu failiem. Importējot piezīmes tiek apvienotas: dublikāti neveidojas, jaunākā versija uzvar.</p>
+    <div id="missing-wrap" hidden><div class="section-title">Trūkst failu</div>
+      <div class="group" id="missing-list"></div>
+      <p class="group-foot">Piezīmes ir saglabātas. Pievieno grāmatu ar to pašu nosaukumu un autoru – piezīmes tai pievienosies.</p></div>
+    <div class="section-title">Obsidian</div>
+    <div class="group">
+      <label class="cell"><span>Krātuve (vault)</span><span class="val"><input type="text" id="vault" class="text-input" autocapitalize="off" autocomplete="off"></span></label>
+    </div>
+    <p class="group-foot">Mapes: 50_Lasisana/Gramatas, 50_Lasisana/Audiogramatas. “Atvērt Obsidian” izmanto šo krātuves nosaukumu.</p>
     <div class="section-title">Atskaņošana</div>
     <div class="group">
       <label class="cell"><span>Tālākās vietas slieksnis</span><span class="val"><input type="number" id="furthest" min="5" max="3600" step="5" inputmode="numeric"> s</span></label>
@@ -49,5 +68,35 @@ export async function mount(el) {
     await settings.set('furthestThresholdSec', v);
     toast('Saglabāts');
   };
+  // ---------- backup ----------
+  async function renderBackup() {
+    const last = await settings.get('lastBackupAt');
+    $('#backup-last', el).textContent = last ? when(last) : 'nekad';
+    const miss = await missingFiles();
+    $('#missing-wrap', el).hidden = !miss.length;
+    $('#missing-list', el).innerHTML = miss.map(s => `<a class="cell cell-link" href="#/notes/${encodeURIComponent(s.id)}"><span>Trūkst fails: ${esc(s.title)}</span><span class="val">›</span></a>`).join('');
+  }
+  $('#backup-export', el).onclick = async () => {
+    const r = await runBackup();
+    if (r === 'cancelled') return;
+    toast(r === 'shared' ? 'Rezerves kopija saglabāta' : 'Rezerves kopija lejupielādēta');
+    renderBackup();
+  };
+  const bin = $('#backup-input', el);
+  $('#backup-import', el).onclick = () => bin.click();
+  bin.onchange = async () => {
+    const f = bin.files[0]; bin.value = '';
+    if (!f) return;
+    try {
+      const r = await importBackup(JSON.parse(await f.text()));
+      el.dataset.lastImport = JSON.stringify(r); // tests
+      toast(`Importēts: ${r.notesAdded} jaunas, ${r.notesUpdated} atjaunotas piezīmes${r.sourcesAdded ? `, ${r.sourcesAdded} avoti bez faila` : ''}`, 4000);
+    } catch (e) { console.error(e); toast('Neizdevās importēt: ' + e.message, 5000); }
+    renderBackup();
+  };
+  const v = $('#vault', el);
+  v.value = (await settings.get('obsidianVault')) || 'Max';
+  v.onchange = async () => { await settings.set('obsidianVault', v.value.trim() || 'Max'); toast('Saglabāts'); };
+  await renderBackup();
   await refresh();
 }

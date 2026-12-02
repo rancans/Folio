@@ -1,6 +1,7 @@
 // Adding files to the library: EPUB → one source each; all audio files picked together → one audiobook
 // (sorted by name). Metadata is read cheaply: EPUB via foliate's parser, audio via ID3v2 / MP4 tags.
 // Bytes are copied into store.js (OPFS or IndexedDB) in 4 MB slices with progress.
+import { adoptOrphans } from './backup.js';
 import { makeBook } from '../vendor/foliate-js/view.js';
 import * as store from './store.js';
 import { sources, files as filesDB, annotations, newId, settings, tx } from './db.js';
@@ -326,7 +327,10 @@ export async function importFiles(fileList, onProgress = () => {}) {
     created.push(await sources.add({ id: sourceId, kind: 'audiobook', title, author, coverBlob: coverRaw ? await shrinkCover(coverRaw) : null,
       fileIds: recs.map(r => r.id), durationSec: known ? t : null, chapters }));
   }
-  return { created, skipped };
+  // notes waiting for this work (restored from a backup, or kept when it was deleted) come back to it
+  let relinked = 0;
+  for (const src of created) { try { relinked += await adoptOrphans(src); } catch (e) { console.warn('relink', e); } }
+  return { created, skipped, relinked };
 }
 
 /**

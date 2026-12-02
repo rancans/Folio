@@ -1,4 +1,4 @@
-# Folio · fāze 3–4
+# Folio · fāze 5
 
 Personīga lasīšanas un klausīšanās lietotne iPhone tālrunim (PWA, instalē caur Safari → “Pievienot sākuma ekrānam”). Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu, darbojas bezsaistē.
 
@@ -25,6 +25,8 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `js/furthest.js` – “tālākās vietas” noteikums: vieta kļūst par tālāko tikai pēc ≥ 60 s (iestatījums `furthestThresholdSec`) nepārtrauktas klausīšanās; pārlēcieni, nodaļu maiņa un ātruma maiņa sāk skaitīšanu no jauna, bet tālāko vietu nekustina. Laiks skaitīts audio sekundēs (60 s pie 2× = 30 s pulksteņa laika); pauze skaitīšanu nepārtrauc.
 - `js/screens/` – bibliotēka, lasītājs (makets Reader: nolaižamā josla ar “Aa”, Saturs ar “Pāriet uz lapu”, statuss apakšā, iezīmējuma poga “Izcelt | Piezīme”), atskaņotājs, piezīmes (makets Notes), iestatījumi, mini atskaņotājs.
 - `js/note-sheet.js` – kopīgās piezīmes lapas daļas: birkas (#ideja #citāts #darbam + “+ cita”), grāmatas piezīmes lapa (citāts, komentārs, birkas, dzēst), darbību lapa.
+- `js/export.js` – vienas grāmatas piezīmju eksports: Obsidian Markdown (`Autors – Nosaukums.md` mapē `50_Lasisana/…`, frontmatter, nodaļas, saites atpakaļ uz vietu, bloku id `^f-xxxx`), JSON, `obsidian://new` saite, kopīgošana (iOS kopīgošanas lapa) vai lejupielāde.
+- `js/backup.js` – pilna rezerves kopija (viens JSON: avoti bez failiem, visas piezīmes arī dzēstās, iestatījumi), imports ar apvienošanu (jaunākā versija uzvar, atkārtots imports neko nemaina), “trūkst faila” ieraksti un to piesaiste, kad grāmatu pievieno vēlreiz, atgādinājuma loģika.
 - `js/epub-foliate.js` – foliate-js adapteris: tēmas (Gaiša/Sēpija/Tumša), rindstarpa, malas, izcēlumi, lapu pāršķiršana (īsa pāršķiršanas laikā pieskāriens tiek ielikts rindā; lielas nodaļas ielādes laikā – nē, statusā “Ielādē…”).
 - `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi; nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
 
@@ -34,7 +36,9 @@ Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc si
 
 - **Pievienot**: “+” bibliotēkā. Pirmajā reizē lietotne lūdz pastāvīgu krātuvi.
 - **Dzēst**: ilgi turi vāku (datorā – labā poga) → “Dzēst”. Piezīmes paliek, ja vien neatzīmē “Dzēst arī piezīmes”.
-- **Meklēt/filtrēt**: meklē nosaukumos un autoros (bez garumzīmēm un reģistra); Visi/Grāmatas/Audio/Video.
+- **Meklēt/filtrēt**: meklē nosaukumos un autoros, kā arī piezīmēs (komentārs, citāts, `#birka`) – bez garumzīmēm un reģistra; sadaļa “Piezīmes” ved uz vietu grāmatā vai atskaņotājā. Visi/Grāmatas/Audio/Video.
+- **Eksports**: piezīmju ekrāns → “Eksportēt uz Obsidian” (kopīgošanas lapa → “Saglabāt failos”), “JSON”, “Atvērt Obsidian” (krātuves nosaukums iestatījumos, noklusēti `Max`; ja saite > 60 KB – piedāvā kopīgot failu), “Kopēt”.
+- **Rezerves kopija**: Iestatījumi → “Eksportēt visu” / “Importēt rezervi”. Failu baiti kopijā nav – trūkstošās grāmatas redzamas kā “Trūkst fails: …”, piezīmes saglabātas un pievienojas, kad grāmatu (ar to pašu nosaukumu un autoru) pievieno vēlreiz. Bibliotēkā atgādinājums, ja kopija ≥ 14 dienas veca un piezīmes mainījušās (✕ paslēpj uz 3 dienām).
 
 ## Fāze 1 – pārbaude iPhone
 
@@ -45,13 +49,23 @@ Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc si
 - [ ] Lidmašīnas režīmā: vai lietotne atveras, grāmata atveras, audio skan?
 - [ ] Iestatījumi: “Pastāvīga krātuve” – Jā/Nē? Tumšais režīms (sistēmas iestatījums) izskatās labi?
 
+## Fāze 5 (eksports, rezerves kopija) – pārbaude iPhone
+
+- [ ] Grāmatai ar dažām piezīmēm (citāts + komentārs + birkas, arī viens tīrs izcēlums) un audiogrāmatai: piezīmes → “Eksportēt uz Obsidian” → kopīgošanas lapā “Saglabāt failos” → OneDrive / `Max/50_Lasisana/Gramatas` (audio: `…/Audiogramatas`). Vai faila nosaukums ir `Autors – Nosaukums.md`? Zem joslas parādās “Eksportēts: šodien HH:MM”.
+- [ ] Datorā atver failu Obsidian: frontmatter (status, progress), nodaļu virsraksti, citāti, birkas kā Obsidian birkas, `^f-…` bloku id (saite `[[Fails#^f-xxxx]]` strādā).
+- [ ] Pieskaries vietas saitei (`### [lpp. N]` / `### [00:12:34]`) Obsidian datorā – atveras Folio pārlūkā (GitHub Pages) pareizajā vietā (datorā grāmatas failu nav – sagaidāms “nav atrasts”); Obsidian iPhone – atveras Folio pie piezīmes. Pieraksti, vai iOS atver instalēto lietotni vai Safari.
+- [ ] “Atvērt Obsidian” (vajag Obsidian iPhone ar krātuvi `Max`): vai piezīme izveidojas/pārrakstās pareizajā mapē? “Kopēt” → ielīmē Notes.
+- [ ] Iestatījumi → “Eksportēt visu” → saglabā OneDrive. Izdzēs vienu grāmatu ar piezīmēm (“Dzēst arī piezīmes”) → “Importēt rezervi”: piezīmes atpakaļ, grāmata “Trūkst fails: …”; pievieno to pašu EPUB – piezīmes pievienojas. Importē to pašu failu vēlreiz – “0 jaunas”.
+- [ ] Atgādinājums: (grūti pārbaudīt dabiski – 14 dienas) ja parādās, “Taisīt” atver kopīgošanu, ✕ paslēpj.
+- Piezīme: iOS kopīgošanas lapu atļauj atvērt tikai tieši pēc pieskāriena; ja tā neatveras (piem. lēna grāmata ar daudz piezīmēm), fails tiek lejupielādēts – pieraksti, ja tā notiek.
+
 ## Fāze 3–4 (lasītājs, piezīmes) – pārbaude iPhone
 
 - [ ] Atver grāmatu: josla augšā (atpakaļ, nosaukums, Saturs, **Aa**, piezīmes ar skaitu) paslēpjas pēc pirmās lapas; atver to, pavelkot no augšas (vai pieskaroties svītriņai). Apakšā: progresa josla, “N. nodaļa · X lpp. līdz beigām” un %.
 - [ ] **Aa**: burtu izmērs, rindstarpa, malas – vai lapa pārkārtojas pareizi un pēc aizvēršanas/atvēršanas paliek (katrai grāmatai savs)? Tēma Gaiša / Sēpija / **Tumša** – vai tumšajā tēmā, šķirot lapas un pārejot uz jaunu nodaļu, nekas nenozibsnī balts? Vai tēma ir vienāda visām grāmatām?
 - [ ] “Slēpt lapu skenējumus” (Aa lapā) skenētai grāmatai.
 - [ ] Iezīmē tekstu: iOS izvēlne paliek augšā, Folio poga “● Izcelt | ✎ Piezīme” – zem iezīmējuma. “Izcelt” uzreiz iekrāso dzeltenu; “Piezīme” atver lapu ar citātu, komentāru (diktēšana ar 🎤), birkām. Pieskaries izcēlumam: atveras tā piezīme (labot / “Dzēst piezīmi”).
-- [ ] Piezīmes (grāmatai un audiogrāmatai): grupas pa nodaļām, “Kārtot” → pēc vietas / pēc laika; velc kartīti pa kreisi vai turi ilgi → Rediģēt / Dzēst; pieskāriens atver vietu grāmatā / atskaņotājā. Eksporta poga redzama, bet neaktīva (“Eksports — nākamajā versijā”).
+- [ ] Piezīmes (grāmatai un audiogrāmatai): grupas pa nodaļām, “Kārtot” → pēc vietas / pēc laika; velc kartīti pa kreisi vai turi ilgi → Rediģēt / Dzēst; pieskāriens atver vietu grāmatā / atskaņotājā. 
 - [ ] Lielā grāmatā (piem. ar daudz attēliem) pāršķir uz jaunu nodaļu: vai statusā īsi redzams “Ielādē…”, un pēc tam lapas šķiras bez “norītiem” pieskārieniem?
 
 ## Fāze 2 (audio) – pārbaude iPhone

@@ -175,11 +175,14 @@ body.has-mini .screen { padding-bottom: calc(96px + env(safe-area-inset-bottom))
 .note-tags span { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: var(--tag-bg); color: var(--tag-text); }
 .empty-notes { padding: 8px 20px; }
 .sort-hint { font-size: 13px; color: var(--muted); margin-top: 6px; }
-.screen-notes .notes-list { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+.screen-notes .notes-list { padding-bottom: calc(230px + env(safe-area-inset-bottom)); }
 .export-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--bar-bg);
   -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-top: 1px solid var(--hair); display: flex; flex-direction: column; gap: 8px; }
 .export-bar button { height: 52px; border-radius: 14px; font-size: 17px; gap: 8px; }
 .export-note { text-align: center; font-size: 12px; color: var(--muted); }
+.export-path { font-size: 12px; color: var(--muted); padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.export-actions { display: flex; justify-content: center; gap: 20px; }
+.export-actions .link-btn { min-height: 36px; height: 36px; font-size: 14px; }
 
 /* ---------- player ---------- */
 .player { display: flex; flex-direction: column; gap: 18px; padding: 8px 24px 24px; max-width: 520px; margin: 0 auto; min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
@@ -374,5 +377,17 @@ body[data-route="book"] { overflow: hidden; background: var(--page-bg, #fff); }
 .grabber .pill { display: block; width: 36px; height: 5px; margin-top: 6px; border-radius: 3px; background: var(--page-text); opacity: .35; box-shadow: 0 0 0 1px color-mix(in srgb, var(--page-bg) 60%, transparent); }
 .grabber:focus-visible .pill { opacity: .8; outline: 2px solid var(--accent); outline-offset: 3px; }
 /* notes: the mini player sits above the export bar */
-body[data-route="notes"] .mini-player { bottom: calc(124px + env(safe-area-inset-bottom)); }
-body.has-mini .screen-notes .notes-list { padding-bottom: calc(220px + env(safe-area-inset-bottom)); }
+body[data-route="notes"] .mini-player { bottom: calc(204px + env(safe-area-inset-bottom)); }
+body.has-mini .screen-notes .notes-list { padding-bottom: calc(300px + env(safe-area-inset-bottom)); }
+.text-input { font: inherit; font-size: 16px; min-height: 36px; width: 9em; padding: 0 10px; border-radius: 8px; border: 1px solid var(--sep); background: var(--bg); color: var(--text); text-align: right; }
+/* library: backup reminder, note search hits (phase 5) */
+.backup-banner { margin: 0 16px 12px; padding: 4px 4px 4px 14px; display: flex; align-items: center; gap: 4px; background: color-mix(in srgb, #FF9500 14%, var(--card)); border-radius: 12px; font-size: 14px; }
+.backup-banner span { flex: 1; }
+.backup-banner .link-btn { font-size: 15px; min-height: 40px; }
+.backup-banner .icon-btn { width: 40px; height: 40px; min-width: 40px; color: var(--muted); font-size: 14px; }
+.note-hits { margin: 0 16px 20px; display: flex; flex-direction: column; gap: 8px; }
+.note-hits .section-title { margin: 0 4px 0; }
+.note-hit { display: flex; flex-direction: column; gap: 4px; background: var(--card); border-radius: 12px; padding: 10px 14px; color: var(--text); }
+.nh-src { font-size: 12px; font-weight: 600; color: var(--muted); }
+.nh-quote { font-family: Georgia, "Iowan Old Style", serif; font-size: 14px; color: var(--muted); }
+.nh-text { font-size: 15px; line-height: 1.35; }

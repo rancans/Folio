@@ -1,11 +1,14 @@
 // Notes of one source (#/notes/<id>) – makets/Notes.dc.html, for ebooks and audiobooks.
 // Grouped by chapter (sorted by place) or newest first (sorted by time); tap = jump to the place;
-// swipe left or long press = Rediģēt / Dzēst (soft delete). Export to Obsidian is phase 5 (bar shown disabled).
+// swipe left or long press = Rediģēt / Dzēst (soft delete). Export bar: Obsidian Markdown (share sheet / download),
+// JSON, obsidian:// URL, copy (js/export.js).
 import { $, esc, fmtTime, toast, icon } from '../ui.js';
 import { sources, files as filesDB, annotations, settings } from '../db.js';
 import { compare as compareCFI } from '../../vendor/foliate-js/epubcfi.js';
 import { noteSheet, actionSheet } from '../note-sheet.js';
 import { routeFor } from './library.js';
+import { confirmSheet, copyText } from '../ui.js';
+import * as X from '../export.js';
 
 const exportIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"/></svg>';
 const LONG_PRESS_MS = 500;
@@ -82,8 +85,12 @@ export async function mount(el, route) {
       <div class="notes-list" id="notes-list">${list.length ? html
         : `<p class="muted empty-notes">Vēl nav piezīmju. ${audio ? 'Atskaņotājā spied “Piezīme šajā vietā”.' : 'Lasītājā iezīmē tekstu un spied “Izcelt” vai “Piezīme”.'}</p>`}</div>
       <div class="export-bar">
-        <button type="button" class="primary" id="export-btn" disabled>${exportIcon}Eksportēt uz Obsidian</button>
-        <div class="export-note">Eksports — nākamajā versijā</div>
+        <button type="button" class="primary" id="export-btn">${exportIcon}Eksportēt uz Obsidian</button>
+        <div class="export-path" id="export-path">→ ${esc(X.obsidianPath(src))}</div>
+        <div class="export-actions"><button type="button" class="link-btn" id="export-json">JSON</button>
+          <button type="button" class="link-btn" id="export-obsidian">Atvērt Obsidian</button>
+          <button type="button" class="link-btn" id="export-copy">Kopēt</button></div>
+        <div class="export-note" id="export-note">${src.lastExportedAt ? `Eksportēts: ${when(src.lastExportedAt)}` : 'Vēl nav eksportēts'}</div>
       </div>`;
     $('#sort-btn', el).onclick = async () => {
       const v = await actionSheet({ title: 'Kārtot', actions: [{ label: `Pēc vietas${sort === 'place' ? ' ✓' : ''}`, value: 'place' }, { label: `Pēc laika${sort === 'time' ? ' ✓' : ''}`, value: 'time' }] });
@@ -91,7 +98,42 @@ export async function mount(el, route) {
       sort = v; await settings.set('notesSort', v); render();
     };
     for (const c of el.querySelectorAll('.note-card')) attachCardGestures(c);
+    $('#export-btn', el).onclick = () => exportMd();
+    $('#export-json', el).onclick = () => exportJson();
+    $('#export-obsidian', el).onclick = () => openObsidian();
+    $('#export-copy', el).onclick = async () => { if (await copyText(await markdown())) { await recordExport(); toast('Markdown nokopēts'); } else toast('Neizdevās nokopēt'); };
   }
+
+  // ---------- export (phase 5) ----------
+  const allNotes = () => annotations.bySource(src.id);
+  const markdown = async () => X.toMarkdown({ src, notes: await allNotes(), files, base: X.appBase() });
+  async function recordExport() {
+    const at = new Date().toISOString(), path = X.obsidianPath(src);
+    Object.assign(src, await sources.update(src.id, s => { s.obsidianPath = path; s.lastExportedAt = at; }));
+    const n = $('#export-note', el); if (n) n.textContent = `Eksportēts: ${when(at)}`;
+  }
+  async function exportMd() {
+    const r = await X.shareOrDownload(X.fileName(src), await markdown(), 'text/markdown');
+    if (r === 'cancelled') return;
+    await recordExport();
+    toast(r === 'shared' ? 'Eksportēts' : `Lejupielādēts: ${X.fileName(src)}`);
+  }
+  async function exportJson() {
+    const json = JSON.stringify(X.toJSON({ src, notes: await allNotes(), files }), null, 2);
+    const r = await X.shareOrDownload(X.fileName(src).replace(/\.md$/, '.json'), json, 'application/json');
+    if (r !== 'cancelled') toast(r === 'shared' ? 'JSON eksportēts' : 'JSON lejupielādēts');
+  }
+  async function openObsidian() {
+    const url = X.obsidianUrl({ vault: (await settings.get('obsidianVault')) || 'Max', path: X.obsidianPath(src), md: await markdown() });
+    if (url.length > X.OBSIDIAN_URL_WARN) {
+      const r = await confirmSheet({ title: 'Piezīmes ir par garu saitei', text: `Saite būtu ${Math.round(url.length / 1024)} KB – iOS to var nepieņemt. Ieteicams “Eksportēt uz Obsidian” (Kopīgot → Saglabāt failos).`, confirm: 'Kopīgot failu' });
+      if (r.ok) exportMd();
+      return;
+    }
+    await recordExport();
+    (window.__folioOpenUrl ?? (u => { location.href = u; }))(url); // tests stub the hand-off
+  }
+  el.folioExport = { markdown, openObsidian }; // tests
 
   async function actions(id) {
     const n = list.find(x => x.id === id); if (!n) return;

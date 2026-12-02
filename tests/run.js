@@ -58,7 +58,7 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
-  assert.equal(v1, '0.3.0');
+  assert.equal(v1, '0.4.0');
 });
 
 test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
@@ -82,7 +82,7 @@ test('offline: SW precaches the app; library, a stored book and the player load 
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
   await page.goto(BASE + '#/settings'); await ready(page);
-  assert.equal(await page.textContent('#version'), '0.3.0');
+  assert.equal(await page.textContent('#version'), '0.4.0');
   await context.close();
 });
 
@@ -424,7 +424,7 @@ test('settings: storage, persisted status, version, furthest threshold saved', a
   assert.match(await page.textContent('#usage'), /no/);
   assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
   assert.equal(await page.textContent('#backend'), 'OPFS');
-  assert.equal(await page.textContent('#version'), '0.3.0');
+  assert.equal(await page.textContent('#version'), '0.4.0');
   assert.equal(await page.inputValue('#furthest'), '60');
   await page.fill('#furthest', '120');
   await page.press('#furthest', 'Enter');
@@ -1577,10 +1577,11 @@ test('notes screen (ebook): by chapter with quotes, sort place/time, swipe left 
   assert.equal(await page.textContent('[data-id="nC"] .note-loc'), '', 'chapter is already the group title');
   assert.equal(await page.textContent('[data-id="nA"] blockquote.note-quote'), A.quote);
   assert.match(await page.textContent('[data-id="nA"] .note-tags'), /#darbam/);
-  // export: visible but disabled until phase 5
-  assert.ok(await page.isDisabled('#export-btn'));
+  // export bar (phase 5): active, target path, not exported yet
+  assert.ok(await page.isEnabled('#export-btn'));
+  assert.equal(await page.textContent('#export-path'), '→ 50_Lasisana/Gramatas/Jane Austen – Pride and Prejudice.md');
   await noToast(page);
-  assert.equal(await page.textContent('.export-note'), 'Eksports — nākamajā versijā');
+  assert.equal(await page.textContent('#export-note'), 'Vēl nav eksportēts');
   await page.screenshot({ path: path.join(fixtures.DIR, 'notes-ebook.png') });
   // sort by time (newest first), remembered
   await page.click('#sort-btn'); await page.waitForSelector('#action-sheet.open');
@@ -1676,6 +1677,361 @@ test('notes screen (audio): times, groups by m4b chapter, sort, edit and delete,
   await page.click('[data-id="a5"]'); await ready(page);
   await page.waitForFunction(() => window.folioAudio.state.source && Math.abs(window.folioAudio.audio.currentTime - 5.5) < 0.3, null, { timeout: 5000 });
   await page.evaluate(() => window.folioAudio.pause?.() ?? window.folioAudio.audio.pause());
+  await context.close();
+});
+
+// ---------------------------------------------------------------- 0.4.0: export + backup (phase 5)
+const GOLDEN = path.join(ROOT, 'tests', 'golden');
+const RIGA = { timezoneId: 'Europe/Riga' };
+/** compare with tests/golden/<name>; a missing golden is written (review it!) and the test fails */
+function golden(name, text) {
+  const f = path.join(GOLDEN, name);
+  if (!fs.existsSync(f)) { fs.writeFileSync(f, text); throw new Error(`golden ${name} created – review and rerun`); }
+  const want = fs.readFileSync(f, 'utf8');
+  if (want !== text) { fs.writeFileSync(f + '.actual', text); assert.equal(text, want, `golden ${name} differs (see ${name}.actual)`); }
+}
+const BASE_URL = 'https://rancans.github.io/Folio/';
+// pure inputs for the golden files: ids chosen so that two block ids collide on 4 hex digits
+const AUDIO_SRC = { id: 's-audio-1', kind: 'audiobook', title: 'Domāšana: ātrā un lēnā', author: 'Daniels Kānemans',
+  chapters: [{ title: 'Ievads', file: 0, t: 0, abs: 0 }, { title: 'Otrā nodaļa', file: 0, t: 1800, abs: 1800 }, { title: 'Beigas', file: 1, t: 0, abs: 3600 }],
+  progress: { pos: { file: 0, t: 2000 }, fraction: 0.4234 }, furthest: { pos: { file: 0, t: 2100 }, absSec: 2100 } };
+const AUDIO_FILES = [{ durationSec: 3600 }, { durationSec: 1400 }];
+const T = (d, h = 10) => `2026-11-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:00:00.000Z`;
+const AUDIO_NOTES = [
+  { id: 'a-1234abcd-0001', sourceId: 's-audio-1', type: 'note', pos: { file: 0, t: 95.4 }, comment: 'Sistēma 2 nogurst.', tags: ['ideja', 'darbam'], createdAt: T(1), updatedAt: T(1) },
+  { id: 'a-1234ef00-0002', sourceId: 's-audio-1', type: 'note', pos: { file: 0, t: 2000 }, comment: '', tags: ['citāts'], createdAt: T(2), updatedAt: T(2) },
+  { id: 'a-9f00aa00-0003', sourceId: 's-audio-1', type: 'note', pos: { file: 0, t: 1900.25 }, comment: '# nav virsraksts\notrā rinda ar [[saiti]] un *zvaigznēm*\n#tags-rindas-sākumā', tags: [], createdAt: T(3), updatedAt: T(3) },
+  { id: 'a-77777777-0004', sourceId: 's-audio-1', type: 'note', pos: { file: 1, t: 10 }, comment: 'Dzēsta', tags: [], deleted: true, createdAt: T(4), updatedAt: T(5) },
+  { id: 'a-abcdef12-0005', sourceId: 's-audio-1', type: 'note', pos: { file: 1, t: 61 }, comment: 'Otrajā failā', tags: [], createdAt: T(6), updatedAt: T(6) },
+];
+const EBOOK_SRC = { id: 's-book-1', kind: 'ebook', title: 'Pride and Prejudice', author: 'Jane Austen', progress: { pos: 'epubcfi(/6/8!/4/2/1:0)', fraction: 0.985 }, furthest: { fraction: 0.985 } };
+const EBOOK_NOTES = [
+  { id: 'e-c0ffee00-0001', sourceId: 's-book-1', type: 'note', pos: 'epubcfi(/6/4!/4/10,/1:0,/1:40)', quote: 'It is a truth universally acknowledged,\nthat a single man', comment: 'Slavenais sākums', tags: ['citāts'], chapter: 'Chapter 1', page: '3', createdAt: T(3), updatedAt: T(3) },
+  { id: 'e-0badf00d-0002', sourceId: 's-book-1', type: 'highlight', pos: 'epubcfi(/6/4!/4/2,/1:0,/1:20)', quote: 'Chapter one opening', comment: '', tags: [], chapter: 'Chapter 1', fraction: 0.0612, createdAt: T(4), updatedAt: T(4) },
+  { id: 'e-deadbeef-0003', sourceId: 's-book-1', type: 'highlight', pos: 'epubcfi(/6/6!/4/8,/1:0,/1:12)', quote: 'Mr. Bingley', comment: '', tags: ['ideja'], chapter: 'Chapter 2', createdAt: T(5), updatedAt: T(5) },
+  { id: 'e-00000000-0004', sourceId: 's-book-1', type: 'note', pos: 'epubcfi(/6/6!/4/2,/1:0,/1:5)', quote: 'gone', comment: 'dzēsta', tags: [], chapter: 'Chapter 2', deleted: true, createdAt: T(5), updatedAt: T(6) },
+];
+const NOW = '2026-12-05T19:14:37.000Z'; // 21:14 in Riga
+
+test('export: file names, folders, Markdown golden files (audiobook, ebook), JSON, obsidian:// URL', async () => {
+  const { context, page } = await appPage(RIGA);
+  await gotoApp(page);
+  const r = await page.evaluate(async ({ AUDIO_SRC, AUDIO_FILES, AUDIO_NOTES, EBOOK_SRC, EBOOK_NOTES, NOW, BASE_URL }) => {
+    const X = await import('./js/export.js');
+    const now = new Date(NOW);
+    return {
+      names: [
+        X.fileName({ title: 'Domāšana: ātrā / lēnā?', author: 'D. Kānemans' }),
+        X.fileName({ title: 'A "quoted" <b>|*#^[x]', author: '' }),
+        X.fileName({ title: '  ...Trīs   punkti.  ', author: 'Autors\\ar\\slīpsvītrām' }),
+        X.fileName({ title: '', author: '' }),
+      ],
+      paths: ['ebook', 'audiobook', 'youtube', 'pdf'].map(kind => X.obsidianPath({ kind, title: 'T', author: 'A' })),
+      audio: X.toMarkdown({ src: AUDIO_SRC, notes: AUDIO_NOTES, files: AUDIO_FILES, base: BASE_URL, now }),
+      ebook: X.toMarkdown({ src: EBOOK_SRC, notes: EBOOK_NOTES, base: BASE_URL, now }),
+      json: X.toJSON({ src: EBOOK_SRC, notes: EBOOK_NOTES, now }),
+      url: X.obsidianUrl({ vault: 'Max', path: X.obsidianPath(EBOOK_SRC), md: 'a & b #c\n?x=1 100%' }),
+      big: X.obsidianUrl({ vault: 'Max', path: 'p.md', md: 'ā'.repeat(12000) }).length > X.OBSIDIAN_URL_WARN,
+    };
+  }, { AUDIO_SRC, AUDIO_FILES, AUDIO_NOTES, EBOOK_SRC, EBOOK_NOTES, NOW, BASE_URL });
+  assert.deepEqual(r.names, ['D. Kānemans – Domāšana ātrā lēnā.md', 'A quoted b x.md', 'Autors ar slīpsvītrām – Trīs punkti.md', 'Bez nosaukuma.md']);
+  assert.deepEqual(r.paths, ['50_Lasisana/Gramatas/A – T.md', '50_Lasisana/Audiogramatas/A – T.md', '50_Lasisana/Video/A – T.md', '50_Lasisana/PDF/A – T.md']);
+  golden('audiobook.md', r.audio);
+  golden('ebook.md', r.ebook);
+  for (const md of [r.audio, r.ebook]) {
+    const ids = md.match(/\^f-[0-9a-f]+/g);
+    assert.equal(new Set(ids).size, ids.length, 'block ids unique');
+    assert.doesNotMatch(md, /Dzēsta|dzēsta/, 'deleted notes are not exported');
+  }
+  assert.match(r.audio, /\^f-1234$/m); assert.match(r.audio, /\^f-1234e/); // collision → longer id
+  assert.match(r.audio, /^status: lasu$/m); assert.match(r.ebook, /^status: izlasīta$/m);
+  assert.match(r.audio, /^exported: 2026-12-05T21:14$/m);
+  // JSON (plan structure)
+  assert.deepEqual(Object.keys(r.json), ['book_title', 'media_type', 'exported_at', 'source', 'annotations']);
+  assert.deepEqual([r.json.book_title, r.json.media_type, r.json.exported_at], ['Pride and Prejudice', 'ebook', NOW]);
+  assert.equal(r.json.annotations.length, 3);
+  assert.deepEqual(Object.keys(r.json.annotations[0]), ['id', 'type', 'pos', 'location_label', 'chapter', 'quote', 'comment', 'tags', 'created_at', 'updated_at']);
+  assert.deepEqual(r.json.annotations.map(a => a.location_label), ['Chapter 1 · 6%', 'lpp. 3', 'Chapter 2']);
+  // obsidian://new
+  const u = new URL(r.url);
+  assert.equal(u.protocol, 'obsidian:');
+  assert.equal(u.searchParams.get('vault'), 'Max');
+  assert.equal(u.searchParams.get('file'), '50_Lasisana/Gramatas/Jane Austen – Pride and Prejudice');
+  assert.equal(u.searchParams.get('content'), 'a & b #c\n?x=1 100%');
+  assert.equal(u.searchParams.get('overwrite'), 'true');
+  assert.ok(r.big, 'a > 60 KB URL is flagged');
+  await context.close();
+});
+
+/** stub the share sheet: records what would be shared */
+const stubShare = (page, can = true) => page.evaluate(can => {
+  window.__shared = [];
+  navigator.canShare = () => can;
+  navigator.share = async d => { const f = d.files[0]; window.__shared.push({ name: f.name, type: f.type, text: await f.text() }); };
+}, can);
+const shared = async page => { await page.waitForFunction(() => window.__shared?.length); return page.evaluate(() => window.__shared.shift()); };
+
+test('export from the notes screen: share sheet with the .md file, download fallback, JSON, Kopēt, Atvērt Obsidian (+ size warning)', async () => {
+  const { context, page } = await openIn('foliate', fx.prose, RIGA);
+  const id = await page.evaluate(() => window.folioEpub.bookId);
+  const C = await cfiOf(page, 0, 'c1p3', 70);
+  await page.evaluate(async ({ id, C }) => {
+    const { annotations } = await import('./js/db.js');
+    await annotations.add({ id: 'x1', sourceId: id, type: 'note', pos: C.cfi, quote: C.quote, comment: 'Netherfield – svarīgi', tags: ['ideja'], chapter: 'Chapter 1', fraction: 0.02 });
+  }, { id, C });
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  await stubShare(page);
+  await page.click('#export-btn');
+  const md = await shared(page);
+  assert.equal(md.name, 'Jane Austen – Pride and Prejudice.md');
+  assert.equal(md.type, 'text/markdown');
+  assert.match(md.text, /^---\ntype: avots\nkind: ebook\ntitle: "Pride and Prejudice"\nauthor: "Jane Austen"\n/);
+  const link = md.text.match(/### \[Chapter 1 · 2%\]\((.+)\)/)[1];
+  assert.ok(link.startsWith(BASE + '#/book/'), 'link built from this app address: ' + link);
+  fs.writeFileSync(path.join(fixtures.DIR, 'shared.md'), md.text);
+  await page.waitForFunction(() => /^Eksportēts: šodien \d\d:\d\d$/.test(document.querySelector('#export-note').textContent));
+  const src = await page.evaluate(async id => (await (await import('./js/db.js')).sources.get(id)), id);
+  assert.equal(src.obsidianPath, '50_Lasisana/Gramatas/Jane Austen – Pride and Prejudice.md');
+  assert.ok(src.lastExportedAt);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'notes-export.png') });
+  // the shared link opens the reader at the note
+  await page.goto(link.replace(/^.*?#/, BASE + '#')); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi);
+  assert.ok(await frameEval(page, () => { const el = document.getElementById('c1p3'); const x = el.getBoundingClientRect().left + frameElement.getBoundingClientRect().left; return x >= -5 && x < parent.innerWidth; }), 'deep link lands on the note');
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  // no file sharing → download
+  await stubShare(page, false);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#export-btn')]);
+  assert.equal(dl.suggestedFilename(), 'Jane Austen – Pride and Prejudice.md');
+  assert.equal(fs.readFileSync(await dl.path(), 'utf8').split('\n')[1], 'type: avots');
+  // JSON
+  await stubShare(page);
+  await page.click('#export-json');
+  const js = await shared(page);
+  assert.equal(js.name, 'Jane Austen – Pride and Prejudice.json');
+  const data = JSON.parse(js.text);
+  assert.equal(data.annotations[0].comment, 'Netherfield – svarīgi');
+  // Kopēt
+  await page.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = async t => { window.__copied = t; }; });
+  await page.click('#export-copy');
+  await page.waitForFunction(() => window.__copied);
+  assert.match(await page.evaluate(() => window.__copied), /^---\ntype: avots/);
+  // Atvērt Obsidian
+  await page.evaluate(() => { window.__opened = null; window.__folioOpenUrl = u => { window.__opened = u; }; });
+  await page.click('#export-obsidian');
+  await page.waitForFunction(() => window.__opened);
+  const ou = new URL(await page.evaluate(() => window.__opened));
+  assert.equal(ou.searchParams.get('file'), '50_Lasisana/Gramatas/Jane Austen – Pride and Prejudice');
+  assert.match(ou.searchParams.get('content'), /Netherfield – svarīgi/);
+  // too long for a URL: warning that suggests sharing instead
+  await page.evaluate(async id => { const { annotations } = await import('./js/db.js'); await annotations.add({ sourceId: id, type: 'note', pos: 'epubcfi(/6/6!/4/2)', comment: 'garš '.repeat(15000) }); }, id);
+  await page.evaluate(() => { window.__opened = null; });
+  await page.click('#export-obsidian');
+  await page.waitForSelector('#confirm-sheet.open');
+  assert.equal(await page.textContent('#confirm-sheet h3'), 'Piezīmes ir par garu saitei');
+  assert.match(await page.textContent('#confirm-sheet p'), /\d+ KB/);
+  await page.click('#confirm-ok');
+  const big = await shared(page);
+  assert.ok(big.text.length > 60000 && !(await page.evaluate(() => window.__opened)), 'shared as a file, no URL opened');
+  await context.close();
+});
+
+const clearDB = page => page.evaluate(async () => {
+  const { tx } = await import('./js/db.js');
+  await tx(['sources', 'files', 'annotations', 'settings'], 'readwrite', s => { for (const st of Object.values(s)) st.clear(); });
+});
+const allNotesSorted = page => page.evaluate(async () => (await (await import('./js/db.js')).annotations.all()).sort((a, b) => a.id.localeCompare(b.id)));
+async function importBackupFile(page, data) {
+  await page.evaluate(() => { delete document.querySelector('.screen-settings').dataset.lastImport; });
+  await page.setInputFiles('#backup-input', { name: 'rezerve.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+  await page.waitForFunction(() => document.querySelector('.screen-settings')?.dataset.lastImport);
+  return JSON.parse(await page.getAttribute('.screen-settings', 'data-last-import'));
+}
+
+test('backup: export everything → wipe → import restores 100%; twice adds nothing; newest wins; notes rejoin a re-added book', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.epub], 1);
+  await addFiles(page, [fx.b1, fx.b2], 2);
+  const ids = await page.evaluate(async () => {
+    const { sources, annotations, settings } = await import('./js/db.js');
+    const all = await sources.all();
+    const book = all.find(s => s.kind === 'ebook'), audio = all.find(s => s.kind === 'audiobook');
+    await sources.setProgress(book.id, { pos: 'epubcfi(/6/2!/4/2)', fraction: 0.3, label: 'Pirmā nodaļa' });
+    await annotations.add({ id: 'b1', sourceId: book.id, type: 'note', pos: 'epubcfi(/6/2!/4/6[c1p2],/1:0,/1:21)', quote: 'Nodaļa 1, rindkopa 2.', comment: 'Grāmatas piezīme', tags: ['ideja'], chapter: 'Pirmā nodaļa' });
+    await annotations.add({ id: 'b2', sourceId: book.id, type: 'highlight', pos: 'epubcfi(/6/2!/4/8)', quote: 'Izcēlums', comment: '' });
+    await annotations.add({ id: 'u1', sourceId: audio.id, type: 'note', pos: { file: 1, t: 2 }, comment: 'Audio piezīme', tags: ['darbam'] });
+    await annotations.add({ id: 'u2', sourceId: audio.id, type: 'note', pos: { file: 0, t: 1 }, comment: 'Izdzēsta' });
+    await annotations.remove('u2');
+    await settings.set('readerTheme', 'sepia');
+    await settings.set('noteTags', ['mans']);
+    return { book: book.id, audio: audio.id };
+  });
+  const before = await allNotesSorted(page);
+  await page.goto(BASE + '#/settings'); await ready(page);
+  assert.equal(await page.textContent('#backup-last'), 'nekad');
+  await stubShare(page);
+  await page.click('#backup-export');
+  const file = await shared(page);
+  assert.match(file.name, /^folio-rezerve-\d{4}-\d\d-\d\d\.json$/);
+  const data = JSON.parse(file.text);
+  assert.deepEqual(Object.keys(data), ['format', 'schemaVersion', 'appVersion', 'exportedAt', 'sources', 'annotations', 'settings']);
+  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.4.0']);
+  assert.equal(data.sources.length, 2);
+  for (const s of data.sources) assert.ok(!('coverBlob' in s) && !('fileIds' in s), 'metadata only');
+  const au = data.sources.find(s => s.kind === 'audiobook');
+  assert.ok(au.cover?.startsWith('data:image/') && au.cover.length < 70000, 'small cover as a data URL');
+  assert.equal(data.annotations.length, 4);
+  assert.equal(data.annotations.find(a => a.id === 'u2').deleted, true, 'deleted flags included');
+  assert.equal(data.settings.readerTheme, 'sepia');
+  assert.ok(!('lastBackupAt' in data.settings));
+  await page.waitForFunction(() => /^šodien/.test(document.querySelector('#backup-last').textContent));
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'settings-backup.png'), fullPage: true });
+
+  // wipe → import
+  await clearDB(page);
+  await page.reload(); await ready(page);
+  let r = await importBackupFile(page, data);
+  assert.deepEqual([r.sourcesAdded, r.notesAdded, r.notesUpdated], [2, 4, 0]);
+  assert.deepEqual(r.missing.sort(), ['Testa audiogrāmata', 'Testa grāmata']);
+  assert.deepEqual(await allNotesSorted(page), before, 'every note restored exactly (incl. the deleted one)');
+  assert.equal(await page.evaluate(async () => (await (await import('./js/db.js')).settings.get('readerTheme'))), 'sepia');
+  await page.waitForFunction(() => document.querySelectorAll('#missing-list .cell').length === 2);
+  assert.deepEqual((await page.$$eval('#missing-list .cell span:first-child', c => c.map(x => x.textContent))).sort(), ['Trūkst fails: Testa audiogrāmata', 'Trūkst fails: Testa grāmata']);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'settings-missing.png'), fullPage: true });
+  // the same backup again: nothing changes
+  r = await importBackupFile(page, data);
+  assert.deepEqual([r.sourcesAdded, r.notesAdded, r.notesUpdated, r.settings], [0, 0, 0, 0]);
+  assert.deepEqual(await allNotesSorted(page), before);
+  // newest wins: a newer edit and a newer deletion come in, an older edit does not
+  const later = new Date(Date.now() + 3600e3).toISOString(), older = '2000-01-01T00:00:00.000Z';
+  const d2 = JSON.parse(JSON.stringify(data));
+  Object.assign(d2.annotations.find(a => a.id === 'b1'), { comment: 'Jaunāka versija', updatedAt: later });
+  Object.assign(d2.annotations.find(a => a.id === 'u1'), { deleted: true, updatedAt: later });
+  Object.assign(d2.annotations.find(a => a.id === 'b2'), { comment: 'Vecāka versija', updatedAt: older });
+  r = await importBackupFile(page, d2);
+  assert.deepEqual([r.notesAdded, r.notesUpdated], [0, 2]);
+  const after = Object.fromEntries((await allNotesSorted(page)).map(a => [a.id, a]));
+  assert.equal(after.b1.comment, 'Jaunāka versija');
+  assert.equal(after.u1.deleted, true);
+  assert.equal(after.b2.comment, '', 'older edit ignored');
+  // re-adding the book's file: its notes and reading place come back to it
+  await page.goto(BASE + '#/library'); await ready(page);
+  await addFiles(page, [fx.epub], 1);
+  const now = await page.evaluate(async () => {
+    const { sources, annotations } = await import('./js/db.js');
+    const s = (await sources.all()).find(x => x.kind === 'ebook');
+    return { id: s.id, progress: s.progress?.fraction, notes: (await annotations.bySource(s.id)).map(n => n.id).sort(), orphans: (await sources.all({ removed: true })).filter(x => x.orphan).map(x => x.title) };
+  });
+  assert.notEqual(now.id, ids.book);
+  assert.deepEqual(now.notes, ['b1', 'b2']);
+  assert.equal(now.progress, 0.3);
+  assert.deepEqual(now.orphans, ['Testa audiogrāmata']);
+  await page.click(`.tile[data-id="${now.id}"]`); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.notes?.length === 2);
+  // and importing the backup once more (book now under a new id) still adds nothing
+  await page.goto(BASE + '#/settings'); await ready(page);
+  r = await importBackupFile(page, d2);
+  assert.deepEqual([r.sourcesAdded, r.notesAdded, r.notesUpdated], [0, 0, 0]);
+  assert.deepEqual(r.missing, ['Testa audiogrāmata']);
+  await context.close();
+});
+
+test('backup reminder: ≥ 14 days and notes changed since; "Taisīt" makes a backup; ✕ hides it for 3 days (fake clock)', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  const pure = await page.evaluate(async () => {
+    const { backupReminder: f, daysWord } = await import('./js/backup.js');
+    const D = 86400000, now = Date.parse('2026-12-05T12:00:00Z'), iso = t => new Date(t).toISOString();
+    const note = t => ({ createdAt: iso(t), updatedAt: iso(t) });
+    return {
+      none: f({ notes: [], now }),
+      neverOld: f({ notes: [note(now - 20 * D)], now }),
+      neverNew: f({ notes: [note(now - 3 * D)], now }),
+      oldNoChange: f({ lastBackupAt: iso(now - 20 * D), notes: [note(now - 30 * D)], now }),
+      oldChanged: f({ lastBackupAt: iso(now - 20 * D), notes: [note(now - 30 * D), note(now - D)], now }),
+      recent: f({ lastBackupAt: iso(now - 10 * D), notes: [note(now - D)], now }),
+      snoozed: f({ lastBackupAt: iso(now - 20 * D), bannerUntil: iso(now + D), notes: [note(now - D)], now }),
+      words: [1, 14, 20, 21, 11, 31].map(n => daysWord(n)),
+    };
+  });
+  assert.deepEqual(pure, { none: null, neverOld: { days: 20 }, neverNew: null, oldNoChange: null, oldChanged: { days: 20 }, recent: null, snoozed: null,
+    words: ['dienu', 'dienas', 'dienas', 'dienu', 'dienas', 'dienu'] });
+  // in the library
+  await addFiles(page, [fx.epub], 1);
+  await page.evaluate(async () => {
+    const { annotations, settings, sources } = await import('./js/db.js');
+    const s = (await sources.all())[0];
+    await settings.set('lastBackupAt', new Date(Date.now() - 20 * 86400000).toISOString());
+    await annotations.add({ sourceId: s.id, type: 'note', pos: 'epubcfi(/6/2!/4/2)', comment: 'jauna' });
+  });
+  await page.reload(); await ready(page);
+  await page.waitForSelector('#backup-banner');
+  assert.equal(await page.textContent('#backup-banner span'), 'Rezerves kopija nav taisīta 20 dienas');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'backup-banner.png') });
+  await page.click('#backup-dismiss');
+  await page.waitForFunction(() => !document.querySelector('#backup-banner'));
+  await page.reload(); await ready(page);
+  assert.equal(await page.$('#backup-banner'), null, 'dismissed');
+  // 4 days later it is back
+  await page.clock.install({ time: Date.now() + 4 * 86400000 });
+  await page.reload(); await ready(page);
+  await page.waitForSelector('#backup-banner');
+  assert.equal(await page.textContent('#backup-banner span'), 'Rezerves kopija nav taisīta 24 dienas');
+  await stubShare(page);
+  await page.click('#backup-now');
+  const f = await shared(page);
+  assert.equal(JSON.parse(f.text).annotations.length, 1);
+  await page.waitForFunction(() => !document.querySelector('#backup-banner'));
+  await context.close();
+});
+
+test('library search finds notes (comment, quote, tags; without diacritics) and a hit jumps to the place', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  const id = await page.evaluate(() => window.folioEpub.bookId);
+  const C = await cfiOf(page, 0, 'c1p3', 95);
+  await page.goto(BASE + '#/library'); await ready(page);
+  await addFiles(page, [fx.chBoth], 2);
+  await page.evaluate(async ({ id, C }) => {
+    const { annotations, sources } = await import('./js/db.js');
+    const a = (await sources.all()).find(s => s.kind === 'audiobook');
+    await annotations.add({ id: 's1', sourceId: id, type: 'note', pos: C.cfi, quote: C.quote, comment: 'Kaimiņu muiža', tags: ['ideja'], chapter: 'Chapter 1', page: '2' });
+    await annotations.add({ id: 's2', sourceId: a.id, type: 'note', pos: { file: 0, t: 5.5 }, comment: 'Sistēma nogurst', tags: ['darbam'] });
+    await annotations.add({ id: 's3', sourceId: a.id, type: 'note', pos: { file: 0, t: 9 }, comment: 'sistēma dzēsta' });
+    await annotations.remove('s3');
+  }, { id, C });
+  await page.reload(); await ready(page);
+  const hits = () => page.$$eval('.note-hit', h => h.map(x => x.dataset.note));
+  await page.fill('#search', 'netherfield');               // in the quote
+  await page.waitForSelector('#note-hits');
+  assert.deepEqual(await hits(), ['s1']);
+  assert.equal(await page.textContent('#note-hits .section-title'), 'Piezīmes · 1');
+  assert.match(await page.textContent('.note-hit .nh-src'), /Pride and Prejudice · lpp\. 2/);
+  await page.fill('#search', 'sistema');                   // comment, no diacritics; the deleted one is not found
+  await page.waitForFunction(() => document.querySelectorAll('.note-hit').length === 1);
+  assert.deepEqual(await hits(), ['s2']);
+  assert.match(await page.textContent('.note-hit .nh-src'), /Nodaļu grāmata · 00:00:05/);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'library-note-search.png') });
+  await page.fill('#search', '#ideja');                    // tag
+  await page.waitForFunction(() => document.querySelector('.note-hit')?.dataset.note === 's1');
+  await page.fill('#search', 'zzzz');
+  await page.waitForFunction(() => !document.querySelector('#note-hits'));
+  // a hit jumps: audio → player at the time
+  await page.fill('#search', 'nogurst');
+  await page.waitForSelector('.note-hit');
+  await page.click('.note-hit'); await ready(page);
+  await page.waitForFunction(() => window.folioAudio.state.source && Math.abs(window.folioAudio.audio.currentTime - 5.5) < 0.3, null, { timeout: 5000 });
+  // ebook → reader at the note
+  await page.goto(BASE + '#/library'); await ready(page);
+  await page.fill('#search', 'muiza');
+  await page.click('.note-hit[data-note="s1"]'); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi);
+  assert.ok(await frameEval(page, () => { const el = document.getElementById('c1p3'); const x = el.getBoundingClientRect().left + frameElement.getBoundingClientRect().left; return x >= -5 && x < parent.innerWidth; }));
   await context.close();
 });
 
@@ -1859,7 +2215,9 @@ test('real book (local only): foliate opens it, pages 20 times without stalls, j
   const server = createServer(ROOT, { swSuffix: () => swSuffix });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   BASE = `http://localhost:${server.address().port}/`;
-  browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  // a UTF-8 locale: without it Chromium on Linux renames downloads with non-ASCII names ("Autors – …") to "download"
+  const env = /utf-?8/i.test(process.env.LC_ALL || process.env.LANG || '') ? process.env : { ...process.env, LANG: 'C.UTF-8' };
+  browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'], env });
   let pass = 0, fail = 0, skip = 0;
   for (const t of tests) {
     if (filter && !t.name.includes(filter)) continue;

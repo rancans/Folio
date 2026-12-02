@@ -4,6 +4,9 @@ import { sources, annotations } from '../db.js';
 import { importFiles, deleteSource } from '../import.js';
 import { engine, open as openAudio, toggle, unload } from '../audio-engine.js';
 import { coverColor } from './mini-player.js';
+import { backupReminder, daysWord, snoozeUntil, runBackup } from '../backup.js';
+import { settings } from '../db.js';
+import { fmtTime } from '../ui.js';
 
 const FILTERS = [['all', 'Visi'], ['book', 'Grāmatas'], ['audio', 'Audio'], ['video', 'Video']];
 const SECTION = { all: 'Visi avoti', book: 'Grāmatas', audio: 'Audio', video: 'Video' };
@@ -47,8 +50,48 @@ export async function mount(el) {
   const pick = () => input.click();
   $('#add-btn', el).onclick = pick;
 
-  let all = [];
-  async function load() { all = await sources.all(); render(); }
+  let all = [], notes = [], reminder = null;
+  async function load() {
+    all = await sources.all();
+    const withRemoved = await sources.all({ removed: true });
+    const byId = new Map(withRemoved.map(s => [s.id, s]));
+    notes = (await annotations.all()).filter(n => !n.deleted && byId.has(n.sourceId)).map(n => ({ ...n, src: byId.get(n.sourceId) }));
+    reminder = backupReminder({ lastBackupAt: await settings.get('lastBackupAt'), bannerUntil: await settings.get('backupBannerUntil'), notes, now: Date.now() });
+    render();
+  }
+  // ---------- note search (comment, quote, tags) ----------
+  function noteHits(q) {
+    if (!q) return [];
+    return notes.filter(n => fold(`${n.comment} ${n.quote ?? ''} ${(n.tags ?? []).map(t => '#' + t).join(' ')}`).includes(q))
+      .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).slice(0, 50);
+  }
+  function noteHref(n) {
+    const s = n.src;
+    if (s.removedAt) return `#/notes/${encodeURIComponent(s.id)}`;
+    return s.kind === 'audiobook' ? `${routeFor(s)}?at=${n.pos.file}:${(+n.pos.t).toFixed(2)}` : `${routeFor(s)}?at=${encodeURIComponent(n.pos)}`;
+  }
+  function noteHit(n, q) {
+    const s = n.src;
+    let where = '';
+    if (s.kind === 'audiobook') {
+      // time in the whole book: the chapter list knows where each file starts
+      const c = (s.chapters ?? []).find(c => c.file === n.pos?.file && c.abs != null);
+      where = fmtTime((c ? c.abs - (c.t ?? 0) : 0) + (n.pos?.t ?? 0));
+    }
+    else where = n.page ? `lpp. ${n.page}` : n.chapter || '';
+    const text = n.comment || n.quote || '';
+    const i = fold(text).indexOf(q);
+    const snip = i > 60 ? '…' + text.slice(i - 40) : text;
+    return `<a class="note-hit" href="${noteHref(n)}" data-note="${esc(n.id)}">
+      <div class="nh-src">${esc(s.title)}${where ? ` · ${esc(where)}` : ''}</div>
+      ${n.comment && n.quote ? `<div class="nh-quote">„${esc(n.quote.slice(0, 120))}”</div>` : ''}
+      <div class="nh-text">${esc(snip.slice(0, 200))}</div>
+      ${n.tags?.length ? `<div class="note-tags">${n.tags.map(t => `<span>#${esc(t)}</span>`).join('')}</div>` : ''}</a>`;
+  }
+  const bannerHtml = () => reminder ? `<div class="backup-banner" id="backup-banner" role="status">
+      <span>Rezerves kopija nav taisīta ${reminder.days} ${daysWord(reminder.days)}</span>
+      <button type="button" class="link-btn strong" id="backup-now">Taisīt</button>
+      <button type="button" class="icon-btn" id="backup-dismiss" aria-label="Paslēpt atgādinājumu">✕</button></div>` : '';
 
   function render() {
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
@@ -65,12 +108,14 @@ export async function mount(el) {
     const list = all.filter(s => inFilter(s, ui.filter) && (!q || fold(`${s.title} ${s.author}`).includes(q)))
       .sort((a, b) => (b.lastOpenedAt ?? b.addedAt).localeCompare(a.lastOpenedAt ?? a.addedAt));
     const last = all.filter(s => s.lastOpenedAt).sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt))[0];
-    body.innerHTML = `
+    const hits = noteHits(q);
+    body.innerHTML = `${bannerHtml()}
       <div class="search"><label>${icon.search}
         <input type="search" id="search" placeholder="Meklēt grāmatās un piezīmēs" aria-label="Meklēt" value="${esc(ui.q)}" autocomplete="off"></label></div>
       <div class="segmented" role="group" aria-label="Filtrs">${FILTERS.map(([k, t]) =>
         `<button type="button" data-filter="${k}" aria-pressed="${ui.filter === k}">${t}</button>`).join('')}</div>
       ${last && !q && ui.filter === 'all' ? continueCard(last) : ''}
+      ${hits.length ? `<section class="note-hits" id="note-hits"><div class="section-title">Piezīmes · ${hits.length}</div>${hits.map(n => noteHit(n, q)).join('')}</section>` : ''}
       <section class="sources">
         <div class="section-title" id="count">${SECTION[ui.filter]} · ${list.length}</div>
         ${list.length ? `<div class="grid" id="grid">${list.map(tile).join('')}</div>` : '<p class="muted none">Nekas nav atrasts</p>'}
@@ -84,6 +129,9 @@ export async function mount(el) {
       if (engine.state.source?.id !== last.id) await openAudio(last.id, { autoplay: true }); else await toggle();
     };
     wireLongPress();
+    const bn = $('#backup-now', body), bd = $('#backup-dismiss', body);
+    if (bn) bn.onclick = async () => { const r = await runBackup(); if (r !== 'cancelled') { toast('Rezerves kopija saglabāta'); load(); } };
+    if (bd) bd.onclick = async () => { await settings.set('backupBannerUntil', snoozeUntil()); reminder = null; render(); };
   }
 
   function continueCard(s) {
@@ -162,8 +210,9 @@ export async function mount(el) {
     };
     show({ step: 0, steps: picked.length, name: 'Nolasa informāciju…', fraction: 0 });
     try {
-      const { created, skipped } = await importFiles(picked, show);
+      const { created, skipped, relinked } = await importFiles(picked, show);
       if (created.length) toast(created.length === 1 ? `Pievienots: ${created[0].title}` : `Pievienoti ${created.length} avoti`);
+      if (relinked) toast(`Pievienots: ${created[0]?.title ?? ''} · atjaunotas ${relinked} piezīmes`, 3000);
       if (skipped.length) toast(`Neatbalstīts formāts: ${skipped.join(', ')}`, 4000);
     } catch (e) {
       console.error(e);

@@ -111,7 +111,7 @@ export async function mount(el, route) {
   const takeSelection = () => { const sel = state.sel; pill.classList.remove('show'); state.sel = null; state.engine?.clearSelection(); return sel; };
   const notePage = () => state.location?.pageEnd || state.location?.page || null;
   async function addNote(sel, data) {
-    const note = await annotations.add({ sourceId: state.bookId, pos: sel.cfi, quote: sel.quote, chapter: sel.chapter || state.location?.chapter || '', page: notePage(), ...data });
+    const note = await annotations.add({ sourceId: state.bookId, pos: sel.cfi, quote: sel.quote, chapter: sel.chapter || state.location?.chapter || '', page: notePage(), fraction: state.location?.fraction ?? null, ...data });
     state.notes.push(note);
     try { await state.engine?.addHighlight(sel.cfi); } catch (e) { console.warn(e); }
     renderCount();
