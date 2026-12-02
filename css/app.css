@@ -112,9 +112,9 @@ ul.list li[data-note], [data-play] { cursor: pointer; }
 [hidden] { display: none !important; }
 
 /* table of contents sheet */
-.toc-sheet { max-height: 85vh; max-height: 85dvh; display: flex; flex-direction: column; gap: 6px; }
+.toc-sheet { height: 80vh; height: 80dvh; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
 .toc-sheet .card { margin: 0; }
-.toc-list { overflow: auto; -webkit-overflow-scrolling: touch; min-height: 0; flex: 1; }
+.sheet ul.toc-list { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; min-height: 0; flex: 1 1 auto; margin: 0; }
 .toc-list li { cursor: pointer; }
 .toc-list li.current { color: var(--accent); font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 input[type=number] { font: inherit; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--sep); background: var(--bg); color: var(--text); }

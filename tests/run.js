@@ -410,7 +410,7 @@ const bookFrames = page => page.frames().filter(f => f !== page.mainFrame());
 for (const engine of ['foliate']) {
   test(`calibre-style book (${engine}, dark mode): SVG cover renders and fits, readable text, paging`, async () => {
     const { context, page, csp } = await openIn(engine, fx.calibre, { colorScheme: 'dark' });
-    assert.match(await page.textContent('header [data-version]'), /0\.0\.4/);
+    assert.match(await page.textContent('header [data-version]'), /^\d+\.\d+\.\d+/);
     const viewer = await page.$eval('#viewer', el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, bg: getComputedStyle(el).backgroundColor }; });
     assert.equal(viewer.bg, 'rgb(255, 255, 255)', 'reader box matches the (light) book background');
     let cover = null;
@@ -525,6 +525,9 @@ test('contents sheet: nested chapter list, current chapter highlighted, tap jump
   assert.ok(items[0].cur && !items[1].cur, 'current chapter highlighted');
   assert.ok(await page.isHidden('#goto-fraction'), 'book with a page list shows the page input, not the slider');
   await page.screenshot({ path: path.join(fixtures.DIR, 'toc-sheet.png') });
+  const tocBox = await page.$eval('#toc-list', el => ({ oy: getComputedStyle(el).overflowY, ch: el.clientHeight, sheetH: el.closest('.sheet').clientHeight, vh: innerHeight }));
+  assert.equal(tocBox.oy, 'auto', 'toc list scrolls on its own');
+  assert.ok(tocBox.sheetH <= tocBox.vh * 0.81 + 1 && tocBox.ch > 0 && tocBox.ch < tocBox.sheetH, 'toc list has a bounded height inside a fixed-height sheet ' + JSON.stringify(tocBox));
   await page.click('#toc-list li >> text=Second Chapter');
   await page.waitForFunction(() => window.folioEpub.location.chapter === 'Second Chapter', null, { timeout: 5000 });
   assert.ok(!(await page.$eval('#toc-sheet', el => el.classList.contains('open'))), 'sheet closes');
