@@ -1,6 +1,7 @@
 // foliate-js engine adapter (vendor/foliate-js, MIT).
 import '../vendor/foliate-js/view.js';
 import { Overlayer } from '../vendor/foliate-js/overlayer.js';
+import { TOCProgress } from '../vendor/foliate-js/progress.js';
 import { attachGestures } from './gestures.js';
 
 // Based on getCSS() in foliate-js reader.js (the upstream example), plus font size and text-size-adjust.
@@ -56,6 +57,7 @@ export async function open(container, file, opts) {
   container.append(view);
   await view.open(file);
   const { book } = view;
+  opts.onBook?.(book);
   const r = view.renderer;
   // upstream defaults for margin (48px), gap (7%), max-inline-size (720px), max-column-count (2; 1 in portrait)
   // fixed-layout books get foliate-fxl, which has neither flow nor setStyles
@@ -69,9 +71,37 @@ export async function open(container, file, opts) {
   view.addEventListener('create-overlay', e => {
     for (const cfi of highlights) if (indexOf(cfi) === e.detail.index) view.addAnnotation({ value: cfi });
   });
+  // foliate's pageItem is the last page break up to the END of the screen; the reader also wants the print page
+  // the screen starts on, so the status can say "lpp. 26–27" when a page break is on screen.
+  let startPages = null;
+  if (book.pageList?.length && book.splitTOCHref && book.getTOCFragment) {
+    startPages = new TOCProgress();
+    await startPages.init({ toc: book.pageList, ids: book.sections.map(s => s.id),
+      splitHref: book.splitTOCHref.bind(book), getFragment: book.getTOCFragment.bind(book) });
+  }
+  // page = last break at or before the screen's start; if the section's first break comes later but is on this
+  // screen (it usually follows the chapter heading), that one; otherwise the page carried over from before.
+  const pageAtStart = ({ range, section, pageItem }) => {
+    if (!startPages || !range || section?.current == null) return pageItem;
+    try {
+      const obj = startPages.map.get(startPages.ids[section.current]);
+      if (!obj?.items) return obj?.prev ?? pageItem;
+      const doc = range.startContainer.getRootNode();
+      const r0 = range.cloneRange(); r0.collapse(true);
+      let last = null, firstOnScreen = null;
+      for (const { fragment, item } of obj.items) {
+        const el = startPages.getFragment(doc, fragment);
+        if (!el) continue;
+        if (r0.comparePoint(el, 0) <= 0) last = item;
+        else { if (range.comparePoint(el, 0) === 0) firstOnScreen = item; break; }
+      }
+      return last ?? firstOnScreen ?? obj.prev ?? pageItem;
+    } catch { return pageItem; }
+  };
   view.addEventListener('relocate', e => {
     const { cfi, fraction, tocItem } = e.detail;
-    opts.onRelocate({ cfi, fraction, chapter: tocItem?.label ?? '' });
+    const first = pageAtStart(e.detail)?.label?.trim() ?? null, last = e.detail.pageItem?.label?.trim() ?? first;
+    opts.onRelocate({ cfi, fraction, chapter: tocItem?.label?.trim() ?? '', tocHref: tocItem?.href ?? null, page: first, pageEnd: last });
   });
 
   const frameOffset = doc => {
@@ -109,6 +139,7 @@ export async function open(container, file, opts) {
     const later = x => requestAnimationFrame(() => requestAnimationFrame(() => opts.onTap(x)));
     attachGestures(doc, { getOffsetX: () => frameOffset(doc).x, getSelection: () => doc.getSelection(), onTap: later });
     doc.addEventListener('keydown', opts.onKey);
+    doc.addEventListener('touchend', () => opts.onUserAct?.(), { passive: true }); // swipes are turned by foliate itself
   });
 
   await view.init({ lastLocation: opts.lastCfi || null });
@@ -118,7 +149,10 @@ export async function open(container, file, opts) {
     view,
     next: () => view.next(),
     prev: () => view.prev(),
-    goTo: cfi => view.goTo(cfi),
+    goTo: target => view.goTo(target),      // CFI or href
+    goToFraction: f => view.goToFraction(f),
+    toc: book.toc ?? [],                    // [{label, href, subitems}]
+    pageList: book.pageList ?? [],          // [{label, href}] – print page numbers, when the book has them
     setFontSize: pct => r.setStyles?.(css(pct)),
     async addHighlight(cfi) { highlights.add(cfi); await view.addAnnotation({ value: cfi }); },
     async removeHighlight(cfi) { highlights.delete(cfi); await view.deleteAnnotation({ value: cfi }); },

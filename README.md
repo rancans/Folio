@@ -21,7 +21,9 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 
 - `index.html` – saites uz testiem, build versija, SW statuss.
 - `test-audio.html` – R1, R3: audio glabāšana OPFS, atskaņošana, Media Session, piezīmes, notikumu žurnāls.
-- `test-epub.html?engine=foliate|epubjs` – R2: iezīmēšana → piezīme ar CFI. Izvēlētais dzinējs ir **foliate-js**; epub.js (cilne “epub.js ✕”) ir atmests un paliek tikai salīdzināšanai (izņems 1. fāzē). Galvenē redzama versija. Poga “🖼” (tikai foliate) slēpj Internet Archive lapu skenējumus (`alt="Picture #N"`, lapas formas attēli).
+- `test-epub.html` – R2: lasītājs ar **foliate-js** (epub.js ir izņemts 0.0.4). Iezīmēšana → piezīme ar CFI. Galvenē redzama versija. Poga “🖼” slēpj Internet Archive lapu skenējumus (`alt="Picture #N"`, lapas formas attēli).
+  - **Saturs** – apakšējā lapa ar ligzdotu satura rādītāju (pašreizējā nodaļa iekrāsota, pieskāriens pārlec). “Pāriet uz lapu” izmanto grāmatas drukas lappušu sarakstu (`page-list`); statusā “lpp. 42 no 300” (vai “lpp. 42–43”, ja ekrānā ir lappuses robeža). Ja grāmatai lappušu saraksta nav – slīdnis “Pāriet uz vietu” (%).
+  - **Augšējā josla** pārklāj grāmatu (lapas netiek pārkārtotas) un darbojas kā nolaižams atvilktnis: sākumā redzama, pēc pirmās lapas pāršķiršanas paslēpjas. Paslēptai joslai augšā redzams rokturis (pelēka svītriņa, ~44 px augsta pieskāriena zona): pavelc uz leju (vai pieskaries tam), lai atvērtu; atvērtu joslu pavelc uz augšu (vai pieskaries rokturim zem tās), lai aizvērtu. Vertikāla vilkšana citur virs grāmatas neko nedara, pieskāriens vidū arī ne. Stāvoklis netiek atcerēts.
 - `test-share.html` – R4, R5: Markdown eksports un `#open=…&at=…` saites.
 - `test-info.html` – ierīces atbalsts (OPFS, createWritable, persist, Media Session, SW).
 
@@ -36,13 +38,14 @@ Pirms sākuma: Safari → atver lapu → Kopīgot → “Pievienot sākuma ekrā
 - [ ] Ienākošs zvans (vai Siri/modinātājs) atskaņošanas laikā: vai pēc zvana var turpināt (no bloķēšanas ekrāna)? Ko rāda žurnāls?
 - [ ] Piezīme: “Piezīme” poga aptur, laiks HH:MM:SS, saglabā; pieskaroties piezīmei – pārlec uz laiku.
 
-**R2 – EPUB iezīmēšana (abos dzinējos: foliate-js un epub.js)**
+**R2 – EPUB lasītājs un iezīmēšana (foliate-js)**
 - [ ] Atver .epub, lapo: pieskāriens labajā/kreisajā malā (~30 % platuma), švīka pa kreisi/pa labi; A−/A+. Pieskāriens vidū un pieskāriens, kas noņem iezīmējumu, lapu nešķir.
-- [ ] Ar attēliem bagāta grāmata (piem. Gutenberg “Pride and Prejudice” ar ilustrācijām): vai teksts un attēli nav izkropļoti abos dzinējos? Ja ir – ekrānuzņēmums + “Ierīce” → “Kopēt”.
+- [ ] Ar attēliem bagāta grāmata (piem. Gutenberg “Pride and Prejudice” ar ilustrācijām): vai teksts un attēli nav izkropļoti? Ja ir – ekrānuzņēmums + “Ierīce” → “Kopēt”.
+- [ ] Josla: pēc pirmās pāršķiršanas paslēpjas? Rokturis augšā redzams un netraucē lasīt? Pavelc no augšas uz leju – vai josla seko pirkstam un atveras; pavelc uz augšu – aizveras? Vertikāla švīka grāmatas vidū joslu neatver un iezīmēšanu netraucē?
+- [ ] “Saturs”: vai nodaļu saraksts ir pareizs un pārlec uz nodaļu? “Pāriet uz lapu” (grāmatai ar drukas lappusēm, piem. Ignition!): ievadi 100 → vai statusā “lpp. 100 no …” un teksts atbilst?
 - [ ] Iezīmē teikumu: vai mūsu poga “Piezīme” parādās zem iezīmējuma un nav aizsegta ar iOS izvēlni? Saglabā ar komentāru.
 - [ ] Vai iezīmējums paliek dzeltens? Aizver lietotni pilnībā, atver vēlreiz: vai atver to pašu vietu, vai piezīme un iezīmējums saglabājušies?
 - [ ] Pāršķir dažas lapas, “Piezīmes” → pieskaries piezīmei: vai pārlec uz pareizo vietu?
-- [ ] Salīdzini: kurš dzinējs ātrāk atver, lapo plūstošāk, labāk uzvedas ar iezīmēšanu.
 
 **R3 – lieli faili**
 - [ ] Pievieno lielāko .m4b (500 MB–1 GB). Vai progress iet līdz 100 %, cik ilgi? Vai lietotne neaizveras (atmiņa)?
@@ -64,5 +67,5 @@ Pirms sākuma: Safari → atver lapu → Kopīgot → “Pievienot sākuma ekrā
 ## Licences (vendor/)
 
 - foliate-js – MIT (`vendor/foliate-js/LICENSE`, commit `vendor/foliate-js/COMMIT`)
-- epub.js 0.3.93 – BSD-2-Clause (`vendor/epubjs/license`)
-- JSZip 3.10.2 – MIT vai GPLv3 (`vendor/jszip/LICENSE.markdown`)
+
+Tikai testiem (netiek piegādāts lietotnē, nav SW kešā): JSZip 3.10.2 – MIT vai GPLv3 (`tests/vendor/jszip/LICENSE.markdown`), ar to ģenerē testa EPUB failus.

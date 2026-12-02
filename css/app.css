@@ -110,3 +110,37 @@ ul.list li[data-note], [data-play] { cursor: pointer; }
 #notes-panel { max-height: 30vh; overflow: auto; padding: 0 8px 8px; }
 
 [hidden] { display: none !important; }
+
+/* table of contents sheet */
+.toc-sheet { max-height: 85vh; max-height: 85dvh; display: flex; flex-direction: column; gap: 6px; }
+.toc-sheet .card { margin: 0; }
+.toc-list { overflow: auto; -webkit-overflow-scrolling: touch; min-height: 0; flex: 1; }
+.toc-list li { cursor: pointer; }
+.toc-list li.current { color: var(--accent); font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+input[type=number] { font: inherit; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--sep); background: var(--bg); color: var(--text); }
+
+/* reader bar: a pull-down drawer overlaying the book (no re-pagination when it shows/hides).
+   Hidden = slid up so only the safe-area strip stays; the grabber hangs below it as the top touch zone. */
+body.reader { position: relative; }
+.chrome {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 30;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 4px env(safe-area-inset-left);
+  background: var(--bg); box-shadow: 0 1px 0 var(--sep);
+  transform: translateY(0); transition: transform .2s ease;
+  touch-action: none;
+}
+.chrome.hidden { transform: translateY(calc(-100% + env(safe-area-inset-top, 0px))); box-shadow: none; }
+.chrome.dragging { transition: none; }
+.chrome header.bar { position: static; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.grabber {
+  position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  width: 100%; max-width: 100%; height: 44px; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  display: flex; align-items: flex-start; justify-content: center;
+  touch-action: none; -webkit-tap-highlight-color: transparent; cursor: grab;
+}
+.grabber .pill {
+  display: block; width: 36px; height: 5px; margin-top: 6px; border-radius: 3px;
+  background: var(--text); opacity: .35; box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 60%, transparent);
+}
+.grabber:focus-visible .pill { opacity: .8; outline: 2px solid var(--accent); outline-offset: 3px; }

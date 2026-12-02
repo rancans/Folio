@@ -1,6 +1,6 @@
 // Service worker: precache every app + vendor file in a versioned cache, serve cache-first.
 // Keep VERSION in sync with js/version.js; tests check that every shipped file is listed in FILES.
-const VERSION = '0.0.3-phase0';
+const VERSION = '0.0.4-phase0';
 const CACHE = 'folio-' + VERSION;
 const FILES = [
   './',
@@ -23,7 +23,6 @@ const FILES = [
   'js/gestures.js',
   'js/epub-common.js',
   'js/epub-foliate.js',
-  'js/epub-epubjs.js',
   'js/markdown.js',
   'js/share.js',
   'js/info.js',
@@ -36,8 +35,6 @@ const FILES = [
   'vendor/foliate-js/paginator.js',
   'vendor/foliate-js/fixed-layout.js',
   'vendor/foliate-js/vendor/zip.js',
-  'vendor/epubjs/epub.min.js',
-  'vendor/jszip/jszip.min.js',
 ];
 
 self.addEventListener('install', event => {
@@ -64,7 +61,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== location.origin) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    // ignoreSearch so test-epub.html?engine=… and ?backend=… hit the cache
+    // ignoreSearch so pages with ?backend=… still hit the cache
     const hit = await cache.match(req, { ignoreSearch: true });
     if (hit) return hit;
     try {

@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const JSZip = require('../vendor/jszip/jszip.min.js');
+const JSZip = require('./vendor/jszip/jszip.min.js') // test-only dependency, not shipped;
 
 const zlib = require('zlib');
 const DIR = path.join(__dirname, '.fixtures');
@@ -346,6 +346,31 @@ async function reflowOcrEpub() {
   return out;
 }
 
+// EPUB 3 with a nested TOC and a page-list: <span epub:type="pagebreak" id="p12" title="12"/> markers,
+// print pages 1..36 over three chapters (12 per chapter).
+async function pagedEpub() {
+  const out = path.join(DIR, 'paged.epub');
+  if (fs.existsSync(out)) return out;
+  const zip = scanEpubBase('Paged Book', '66666666-1234-4234-8234-123456789abc', '',
+    [1, 2, 3].map(n => [`c${n}`, `ch${n}.xhtml`, 'application/xhtml+xml']), ['c1', 'c2', 'c3']);
+  const titles = ['Part One: Beginnings', 'Second Chapter', 'Third Chapter'];
+  zip.file('OEBPS/nav.xhtml', xhtml('Contents', `<nav epub:type="toc" id="toc"><ol>
+    <li><a href="ch1.xhtml">${titles[0]}</a><ol><li><a href="ch2.xhtml">${titles[1]}</a></li></ol></li>
+    <li><a href="ch3.xhtml">${titles[2]}</a></li></ol></nav>
+  <nav epub:type="page-list" hidden="hidden"><ol>${Array.from({ length: 36 }, (_, i) => i + 1)
+    .map(p => `<li><a href="ch${Math.ceil(p / 12)}.xhtml#p${p}">${p}</a></li>`).join('')}</ol></nav>`));
+  for (const n of [1, 2, 3]) {
+    let body = `<h1>${titles[n - 1]}</h1>`;
+    for (let p = (n - 1) * 12 + 1; p <= n * 12; p++) {
+      body += `<span epub:type="pagebreak" id="p${p}" title="${p}"/>`;
+      body += Array.from({ length: 4 }, (_, k) => `<p id="pg${p}-${k}">Print page ${p}, paragraph ${k + 1}. The quick brown fox jumps over the lazy dog, again and again, so that every print page fills a good part of a phone screen.</p>`).join('');
+    }
+    zip.file(`OEBPS/ch${n}.xhtml`, xhtml(titles[n - 1], body));
+  }
+  fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/epub+zip' }));
+  return out;
+}
+
 async function make() {
   fs.mkdirSync(DIR, { recursive: true });
   return {
@@ -357,6 +382,7 @@ async function make() {
     calibre: await calibreStyleEpub(),
     fxlOcr: await fxlOcrEpub(),
     reflowOcr: await reflowOcrEpub(),
+    paged: await pagedEpub(),
   };
 }
 

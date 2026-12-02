@@ -52,7 +52,7 @@ test('SW registers, app works offline (all pages)', async () => {
   const cached = await page.evaluate(async () => (await (await caches.open((await caches.keys())[0])).keys()).length);
   assert.ok(cached >= 30, 'cached entries: ' + cached);
   await context.setOffline(true);
-  for (const p of ['index.html', 'test-audio.html', 'test-epub.html?engine=foliate', 'test-epub.html?engine=epubjs', 'test-share.html', 'test-info.html']) {
+  for (const p of ['index.html', 'test-audio.html', 'test-epub.html', 'test-share.html', 'test-info.html']) {
     await page.goto(BASE + p);
     if (p === 'index.html') await page.waitForSelector('body[data-sw-ready="1"]');
     else await ready(page);
@@ -171,6 +171,9 @@ test('audio: store files, play from store, playlist transition, note, position r
 });
 
 // ---------------------------------------------------------------- epub
+// the reader bar hides itself after the first page turn; open it with its grabber before using its buttons
+const showBar = async page => { if (await page.getAttribute('body', 'data-chrome') === 'hidden') { await page.click('#grabber'); await page.waitForTimeout(300); } };
+
 async function epubFrame(page, text) {
   for (let i = 0; i < 100; i++) {
     for (const f of page.frames()) {
@@ -182,11 +185,11 @@ async function epubFrame(page, text) {
   throw new Error('frame with text not found: ' + text);
 }
 
-for (const engine of ['foliate', 'epubjs']) {
+for (const engine of ['foliate']) {
   test(`epub (${engine}): render, page turn, selection -> note with CFI, highlight, restore, jump`, async () => {
     const { context, page } = await newPage();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(BASE + `test-epub.html?engine=${engine}`);
+    await page.goto(BASE + `test-epub.html`);
     await ready(page);
     await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', fx.epub)]);
     await ready(page);
@@ -218,15 +221,12 @@ for (const engine of ['foliate', 'epubjs']) {
     assert.equal(note.comment, `komentārs ${engine}`);
     assert.equal(note.chapter, 'Pirmā nodaļa');
     console.log(`    ${engine} CFI: ${note.cfi}`);
-    if (engine === 'epubjs') await page.waitForSelector('#viewer g.folio-hl', { state: 'attached', timeout: 5000 });
 
     // the CFI resolves back to the same text
-    const resolved = engine === 'foliate'
-      ? await page.evaluate(async cfi => {
-          const v = window.folioEpub.engine.view; const { index, anchor } = v.resolveCFI(cfi);
-          const doc = await v.book.sections[index].createDocument(); return anchor(doc).toString();
-        }, note.cfi)
-      : await page.evaluate(async cfi => (await window.folioEpub.engine.book.getRange(cfi)).toString(), note.cfi);
+    const resolved = await page.evaluate(async cfi => {
+      const v = window.folioEpub.engine.view; const { index, anchor } = v.resolveCFI(cfi);
+      const doc = await v.book.sections[index].createDocument(); return anchor(doc).toString();
+    }, note.cfi);
     assert.equal(resolved, 'Nodaļa 1, rindkopa 2.');
 
     // page turns: arrow key and right-edge tap
@@ -249,7 +249,7 @@ for (const engine of ['foliate', 'epubjs']) {
     const before = await page.evaluate(() => window.folioEpub.location.cfi);
 
     // font size
-    await page.click('#font-inc');
+    await showBar(page); await page.click('#font-inc');
     await page.waitForFunction(() => window.folioEpub.font === 110, null, { timeout: 3000 });
     await page.waitForTimeout(300);
 
@@ -262,10 +262,9 @@ for (const engine of ['foliate', 'epubjs']) {
     assert.equal(await page.evaluate(() => window.folioEpub.notes.length), 1);
     assert.equal(await page.evaluate(() => window.folioEpub.font), 110);
     console.log(`    ${engine} location before/after reload: ${before} | ${after}`);
-    if (engine === 'epubjs') await page.waitForSelector('#viewer g.folio-hl', { state: 'attached', timeout: 5000 });
 
     // jump via notes list
-    await page.click('#toggle-notes');
+    await showBar(page); await page.click('#toggle-notes');
     await page.click('#notes li[data-note] .grow');
     await page.waitForFunction(c => window.folioEpub.location.cfi !== c, after, { timeout: 5000 });
     frame = await epubFrame(page, 'Nodaļa 1, rindkopa 2.');
@@ -289,7 +288,7 @@ async function openOnIphone(engine, book) {
   const context = await browser.newContext({ ...IPHONE });
   const page = await context.newPage();
   page.on('pageerror', e => console.log('    [pageerror]', e.message));
-  await page.goto(BASE + `test-epub.html?engine=${engine}`);
+  await page.goto(BASE + `test-epub.html`);
   await ready(page);
   await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', book)]);
   await ready(page);
@@ -314,7 +313,7 @@ async function swipe(page, cdp, x0, x1, y) {
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
-for (const engine of ['foliate', 'epubjs']) {
+for (const engine of ['foliate']) {
   test(`iPhone touch (${engine}): tap edges and swipe turn pages; tap with selection does not`, async () => {
     const { context, page } = await openOnIphone(engine, fx.epub);
     const vw = IPHONE.viewport.width, y = Math.round(IPHONE.viewport.height * 0.6);
@@ -398,7 +397,7 @@ async function openIn(engine, book, extra = {}) {
   page.on('pageerror', e => console.log('    [pageerror]', e.message));
   const csp = [];
   page.on('console', m => { if (/Content Security Policy|Refused to/.test(m.text())) csp.push(m.text()); });
-  await page.goto(BASE + `test-epub.html?engine=${engine}`);
+  await page.goto(BASE + `test-epub.html`);
   await ready(page);
   await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', book)]);
   await ready(page);
@@ -408,10 +407,10 @@ async function openIn(engine, book, extra = {}) {
 }
 const bookFrames = page => page.frames().filter(f => f !== page.mainFrame());
 
-for (const engine of ['foliate', 'epubjs']) {
-  test(`calibre-style book (${engine}, dark mode): SVG cover renders and fits, readable text, paging without resize loop`, async () => {
+for (const engine of ['foliate']) {
+  test(`calibre-style book (${engine}, dark mode): SVG cover renders and fits, readable text, paging`, async () => {
     const { context, page, csp } = await openIn(engine, fx.calibre, { colorScheme: 'dark' });
-    assert.match(await page.textContent('header [data-version]'), /0\.0\.3/);
+    assert.match(await page.textContent('header [data-version]'), /0\.0\.4/);
     const viewer = await page.$eval('#viewer', el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, bg: getComputedStyle(el).backgroundColor }; });
     assert.equal(viewer.bg, 'rgb(255, 255, 255)', 'reader box matches the (light) book background');
     let cover = null;
@@ -434,7 +433,6 @@ for (const engine of ['foliate', 'epubjs']) {
     assert.ok(cover.top >= viewer.top - 1 && cover.bottom <= viewer.bottom + 1, `cover fits the reader (${JSON.stringify(cover)} vs ${JSON.stringify(viewer)})`);
     await page.screenshot({ path: path.join(fixtures.DIR, `calibre-${engine}-cover.png`) });
 
-    if (engine === 'epubjs') await page.evaluate(() => { const r = window.folioEpub.engine.rendition; window.__rs = 0; const o = r.resize.bind(r); r.resize = (...a) => { window.__rs++; return o(...a); }; });
     const cdp = await context.newCDPSession(page);
     const vw = IPHONE.viewport.width, y = 450;
     let c = await cfiNow(page);
@@ -445,7 +443,6 @@ for (const engine of ['foliate', 'epubjs']) {
       if (i % 2) await swipe(page, cdp, vw * 0.8, vw * 0.2, y); else await page.touchscreen.tap(vw - 15, y);
       c = await expectTurn(page, c, `chapter 1 onward #${i + 1}`);
     }
-    if (engine === 'epubjs') assert.equal(await page.evaluate(() => window.__rs), 0, 'no rendition.resize() during page turns');
 
     // text is dark on light (dark-mode white-on-white regression)
     let colors = null;
@@ -482,7 +479,7 @@ for (const engine of ['foliate', 'epubjs']) {
     await context.close();
 
     ({ context, page } = await openIn(engine, fx.fxlOcr));
-    if (engine === 'foliate') assert.ok(await page.evaluate(() => window.folioEpub.engine.view.isFixedLayout), 'foliate uses its fixed-layout renderer');
+    assert.ok(await page.evaluate(() => window.folioEpub.engine.view.isFixedLayout), 'foliate uses its fixed-layout renderer');
     st = null;
     for (const f of bookFrames(page)) {
       st = await f.evaluate(() => {
@@ -504,20 +501,195 @@ test('foliate: "hide page scans" toggle hides only page-like "Picture #N" images
   const frame = () => bookFrames(page).find(f => !f.isDetached());
   const disp = () => frame().evaluate(() => ({ page: getComputedStyle(document.querySelector('.pageimg')).display, wide: getComputedStyle(document.getElementById('wide')).display }));
   assert.deepEqual(await disp(), { page: 'block', wide: 'inline' });
-  await page.click('#hide-scans');
+  await showBar(page); await page.click('#hide-scans');
   await page.waitForTimeout(300);
   assert.deepEqual(await disp(), { page: 'none', wide: 'inline' });
   await page.reload(); await ready(page); await page.waitForTimeout(800);
   assert.deepEqual(await disp(), { page: 'none', wide: 'inline' }, 'setting persists');
-  await page.click('#hide-scans');
+  await showBar(page); await page.click('#hide-scans');
   await page.waitForTimeout(300);
   assert.deepEqual(await disp(), { page: 'block', wide: 'inline' });
   await context.close();
 });
 
+
+// ---------------------------------------------------------------- 0.0.4: contents sheet, page / place jumps
+const openContents = async page => { await showBar(page); await page.click('#toc-btn'); await page.waitForSelector('#toc-sheet.open'); await page.waitForTimeout(300); };
+
+test('contents sheet: nested chapter list, current chapter highlighted, tap jumps to chapter 2', async () => {
+  const { context, page } = await openIn('foliate', fx.paged);
+  await openContents(page);
+  const items = await page.$$eval('#toc-list li', lis => lis.map(li => ({ t: li.textContent.trim(), pad: parseInt(li.style.paddingLeft), cur: li.classList.contains('current') })));
+  assert.deepEqual(items.map(i => i.t), ['Part One: Beginnings', 'Second Chapter', 'Third Chapter']);
+  assert.ok(items[1].pad > items[0].pad, 'nested item is indented');
+  assert.ok(items[0].cur && !items[1].cur, 'current chapter highlighted');
+  assert.ok(await page.isHidden('#goto-fraction'), 'book with a page list shows the page input, not the slider');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'toc-sheet.png') });
+  await page.click('#toc-list li >> text=Second Chapter');
+  await page.waitForFunction(() => window.folioEpub.location.chapter === 'Second Chapter', null, { timeout: 5000 });
+  assert.ok(!(await page.$eval('#toc-sheet', el => el.classList.contains('open'))), 'sheet closes');
+  assert.equal(await page.evaluate(() => window.folioEpub.location.page), '13', 'chapter 2 starts at print page 13');
+  await openContents(page);
+  assert.equal(await page.$eval('#toc-list li.current', li => li.textContent.trim()), 'Second Chapter');
+  await context.close();
+});
+
+test('contents sheet: jump to print page via page-list; status shows "lpp. N no M"', async () => {
+  const { context, page } = await openIn('foliate', fx.paged);
+  assert.match(await page.textContent("#status"), /lpp\. 1(–2)? no 36/); // print pages on this screen
+  await openContents(page);
+  assert.equal((await page.textContent('#page-of')).trim(), 'no 36');
+  await page.fill('#page-input', '27');
+  await page.click('#page-go');
+  await page.waitForFunction(() => window.folioEpub.pageOnScreen('27'), null, { timeout: 5000 });
+  assert.match(await page.textContent('#status'), /lpp\. 2[67](–2[78])? no 36 · \d+% · Third Chapter/);
+  const frame = bookFrames(page).at(-1);
+  const pos = await frame.evaluate(() => { const el = document.getElementById('pg27-0'); const r = el.getBoundingClientRect(), f = frameElement.getBoundingClientRect(); return { x: r.left + f.left, fl: f.left, rl: r.left, w: parent.innerWidth }; });
+  assert.ok(pos.x >= -2 && pos.x < pos.w, 'print page 27 text is on screen');
+  await page.waitForTimeout(400); // let the sheet and the bar finish sliding away
+  await page.screenshot({ path: path.join(fixtures.DIR, 'after-page-jump.png') });
+  // unknown page -> message, no jump
+  await openContents(page);
+  await page.fill('#page-input', '999');
+  await page.click('#page-go');
+  await page.waitForTimeout(300);
+  assert.ok(await page.evaluate(() => window.folioEpub.pageOnScreen('27')), 'still on page 27');
+  await context.close();
+});
+
+test('contents sheet: book without page-list gets a place slider (fraction jump)', async () => {
+  const { context, page } = await openIn('foliate', fx.epub);
+  await openContents(page);
+  assert.ok(await page.isHidden('#goto-page'));
+  assert.ok(await page.isVisible('#goto-fraction'));
+  assert.equal(await page.$$eval('#toc-list li', l => l.length), 2);
+  await page.$eval('#fraction-input', el => { el.value = '75'; el.dispatchEvent(new Event('input')); });
+  assert.equal(await page.textContent('#fraction-label'), '75%');
+  await page.click('#fraction-go');
+  await page.waitForFunction(() => window.folioEpub.location.fraction > 0.6, null, { timeout: 5000 });
+  const f = await page.evaluate(() => window.folioEpub.location.fraction);
+  assert.ok(f > 0.65 && f < 0.85, 'fraction after jump ' + f);
+  assert.equal(await page.evaluate(() => window.folioEpub.location.chapter), 'Otrā nodaļa');
+  await context.close();
+});
+
 // The owner's real book: local-only, never committed. Skipped when absent.
 const REAL_BOOK = process.env.FOLIO_REAL_EPUB || '/tmp/claude-0/-home-user/cea04d09-0eec-571a-a7e4-178eb640e75c/scratchpad/ignition/ignition.epub';
-test('real book (local only): foliate opens it and pages 20 times without stalls', async () => {
+// ---------------------------------------------------------------- 0.0.4: reader bar = pull-down drawer with a grabber
+async function vdrag(page, cdp, x, y0, y1, { steps = 8, stepMs = 16 } = {}) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 + (y1 - y0) * i / steps }] });
+    await page.waitForTimeout(stepMs);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(350); // 200 ms snap animation
+}
+const barState = page => page.getAttribute('body', 'data-chrome');
+
+test('reader bar (iPhone): grabber drawer — top-zone swipe opens, mid-book swipe does not, swipe up closes; auto-hide; centre tap does not toggle', async () => {
+  const { context, page } = await openIn('foliate', fx.paged);
+  const cdp = await context.newCDPSession(page);
+  const vw = IPHONE.viewport.width, cx = Math.round(vw / 2), y = 450;
+  const g = page.locator('#grabber');
+  assert.equal(await barState(page), 'shown', 'starts visible');
+  assert.equal(await g.getAttribute('aria-label'), 'Izvēlne');
+  assert.equal(await page.$eval('#grabber', el => el.tagName), 'BUTTON');
+  assert.equal(await g.getAttribute('aria-expanded'), 'true');
+
+  // centre tap: no toggle, no turn
+  let c = await cfiNow(page);
+  await page.touchscreen.tap(cx, y);
+  await page.waitForTimeout(500);
+  assert.equal(await barState(page), 'shown', 'centre tap must NOT hide the bar');
+  assert.equal(await cfiNow(page), c);
+
+  // first page turn hides it
+  await page.touchscreen.tap(vw - 20, y);
+  c = await expectTurn(page, c, 'tap right edge');
+  assert.equal(await barState(page), 'hidden', 'auto-hides after the first page turn');
+  assert.equal(await g.getAttribute('aria-expanded'), 'false');
+  const zone = await g.boundingBox();
+  assert.ok(zone.y >= -1 && zone.y < 4 && zone.height >= 40, `grabber zone at the top when hidden: ${JSON.stringify(zone)}`);
+  const pill = await page.locator('#grabber .pill').boundingBox();
+  assert.ok(Math.abs(pill.width - 36) < 1 && Math.abs(pill.height - 5) < 1 && Math.abs(pill.x + pill.width / 2 - vw / 2) < 2, 'centred 36x5 pill');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'bar-hidden.png') });
+
+  // centre tap while hidden: still nothing
+  await page.touchscreen.tap(cx, y);
+  await page.waitForTimeout(500);
+  assert.equal(await barState(page), 'hidden', 'centre tap must NOT show the bar');
+
+  // vertical swipe down over the middle of the book: nothing
+  await vdrag(page, cdp, cx, 250, 450);
+  assert.equal(await barState(page), 'hidden', 'swipe down mid-book must not open the bar');
+  assert.equal(await cfiNow(page), c, 'and must not turn the page');
+
+  // short slow pull from the top zone (< 40% of the travel): snaps back closed
+  await vdrag(page, cdp, cx, 15, 45, { steps: 6, stepMs: 60 });
+  assert.equal(await barState(page), 'hidden', 'short slow pull snaps back');
+
+  // the drawer follows the finger while pulling
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: 15 }] });
+  for (let i = 1; i <= 5; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: 15 + i * 12 }] }); await page.waitForTimeout(30); }
+  const mid = await page.locator('#chrome').boundingBox();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(350);
+  assert.ok(mid.y + mid.height > 45 && mid.y < -10, `drawer partly pulled down while dragging: ${JSON.stringify(mid)}`);
+
+  // swipe down starting in the top zone: opens
+  await vdrag(page, cdp, cx, 15, 220);
+  assert.equal(await barState(page), 'shown', 'swipe down in the top zone opens the bar');
+  assert.equal(await cfiNow(page), c, 'without turning the page');
+  assert.equal((await page.locator('#chrome').boundingBox()).y, 0);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'bar-open.png') });
+
+  // swipe up on the open menu: closes
+  await vdrag(page, cdp, 250, 120, 20);
+  assert.equal(await barState(page), 'hidden', 'swipe up on the menu closes it');
+
+  // tapping the grabber toggles (explicit control)
+  await page.touchscreen.tap(cx, 20);
+  await page.waitForTimeout(350);
+  assert.equal(await barState(page), 'shown', 'tap on grabber opens');
+  // swipe up on the grabber (now hanging below the menu) closes
+  const gb = await g.boundingBox();
+  await vdrag(page, cdp, cx, gb.y + 20, gb.y - 120);
+  assert.equal(await barState(page), 'hidden', 'swipe up on the grabber closes');
+
+  // horizontal page swipes still turn pages and leave the bar alone
+  await swipe(page, cdp, vw * 0.8, vw * 0.2, y);
+  c = await expectTurn(page, c, 'swipe left with bar hidden');
+  assert.equal(await barState(page), 'hidden');
+  await vdrag(page, cdp, cx, 15, 220);
+  await swipe(page, cdp, vw * 0.8, vw * 0.2, y);
+  c = await expectTurn(page, c, 'swipe left with bar shown');
+  assert.equal(await barState(page), 'shown', 'later page turns do not hide the bar again');
+
+  // sheets open with the bar hidden: the note sheet (selection) and Saturs (via the grabber)
+  const gb2 = await g.boundingBox();
+  await page.touchscreen.tap(cx, gb2.y + 15); await page.waitForTimeout(350);
+  assert.equal(await barState(page), 'hidden', 'tap on grabber below the open menu closes it');
+  const frame = bookFrames(page).at(-1);
+  await frame.evaluate(() => {
+    const fl = frameElement.getBoundingClientRect().left;
+    const el = [...document.querySelectorAll('p')].find(p => { const r = p.getBoundingClientRect(); return r.left + fl >= 0 && r.left + fl < parent.innerWidth && r.top > 120; });
+    const t = el.firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 10);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  });
+  await page.waitForSelector('#sel-btn', { state: 'visible' });
+  await page.click('#sel-btn');
+  await page.waitForSelector('#sheet.open');
+  assert.equal(await barState(page), 'hidden');
+  await page.click('#sheet-cancel');
+  await frame.evaluate(() => getSelection().removeAllRanges());
+  await page.waitForTimeout(400);
+  await openContents(page);
+  assert.ok(await page.isVisible('#toc-list li'), 'Saturs sheet opens');
+  await context.close();
+});
+
+test('real book (local only): foliate opens it, pages 20 times without stalls, jumps to print page 100', async () => {
   if (!fs.existsSync(REAL_BOOK)) { console.log('    SKIPPED: ' + REAL_BOOK + ' not present'); return 'skip'; }
   const t0 = Date.now();
   const { context, page, csp } = await openIn('foliate', REAL_BOOK);
@@ -547,12 +719,21 @@ test('real book (local only): foliate opens it and pages 20 times without stalls
   }
   times.sort((a, b) => a - b);
   console.log(`    turns: median ${times[10]} ms, max ${times[19]} ms (excluding the 400 ms settle wait); ignored first attempts: ${ignored}/20`);
-  await page.click('#hide-scans');
+  // jump to print page 100 through the contents sheet
+  await openContents(page);
+  await page.fill('#page-input', '100');
+  await page.click('#page-go');
+  await page.waitForFunction(() => window.folioEpub.pageOnScreen('100'), null, { timeout: 10000 });
+  const st = await page.textContent('#status');
+  console.log('    after jump: ' + st);
+  assert.match(st, /lpp\. (\d+–)?100(–\d+)? no \d+/);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'real-page-100.png') });
+  await showBar(page); await page.click('#hide-scans');
   await page.waitForTimeout(1500);
   const hidden = await bookFrames(page).at(-1).evaluate(() => [document.querySelectorAll('img[data-folio-scan]').length, document.images.length]);
   console.log(`    hide scans: ${hidden[0]} of ${hidden[1]} images hidden`);
   assert.ok(hidden[0] > 100 && hidden[0] < hidden[1]);
-  await page.click('#hide-scans');
+  await showBar(page); await page.click('#hide-scans');
   assert.deepEqual(csp, []);
   await context.close();
 });
@@ -626,7 +807,7 @@ test('info page shows capabilities', async () => {
       if (r === 'skip') { skip++; console.log(`SKIP ${t.name}`); continue; }
       pass++; console.log(`PASS ${t.name} (${Date.now() - t0} ms)`);
     } catch (e) {
-      fail++; console.log(`FAIL ${t.name}\n    ${e.stack.split('\n').slice(0, 4).join('\n    ')}`);
+      fail++; console.log(`FAIL ${t.name}\n    ${e.stack.split('\n').filter(l => !/^\s*$/.test(l)).slice(0, 6).join('\n    ')}`);
     }
   }
   console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);

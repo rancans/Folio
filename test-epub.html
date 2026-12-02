@@ -2,8 +2,8 @@
 <html lang="lv">
 <head>
 <meta charset="utf-8">
-<!-- Book iframes (foliate: blob:, epub.js: srcdoc) inherit this policy, so scripts inside books cannot run
-     even though both iframes need allow-scripts for event listeners to work in WebKit. -->
+<!-- The book iframes (blob:) inherit this policy, so scripts inside books cannot run even though the
+     iframes need allow-scripts for event listeners to work in WebKit. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' blob: data: 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; frame-src 'self' blob: data:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,28 +12,46 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="css/app.css">
-<title>Folio – EPUB tests</title>
+<title>Folio – lasītājs</title>
 </head>
 <body class="reader">
+<div id="chrome" class="chrome">
 <header class="bar"><a class="back" href="index.html">‹ Sākums</a><h1 id="title">EPUB (R2)</h1><span class="ver" data-version style="min-width:44px;text-align:right;padding-right:4px">?</span></header>
-<main>
   <div class="reader-tools">
-    <nav class="tabs">
-      <a href="test-epub.html?engine=foliate" data-engine="foliate">foliate-js</a>
-      <a href="test-epub.html?engine=epubjs" data-engine="epubjs" title="epub.js atmests – tikai salīdzināšanai">epub.js ✕</a>
-    </nav>
+    <button id="toc-btn" class="primary">Saturs</button>
     <button id="font-dec" aria-label="Mazāks burts">A−</button>
     <button id="font-inc" aria-label="Lielāks burts">A+</button>
     <label class="btn" for="pick">Atvērt</label>
     <input id="pick" type="file" accept=".epub,application/epub+zip" hidden>
-    <button id="hide-scans" hidden title="Slēpt lapu skenējumus">🖼 rādīti</button>
+    <button id="hide-scans" title="Slēpt lapu skenējumus">🖼 rādīti</button>
     <button id="toggle-notes" title="Piezīmes" aria-label="Piezīmes">✎ <span id="ncount">0</span></button>
   </div>
   <div class="muted" id="status">Izvēlies .epub failu</div>
+  <!-- pull-down drawer handle: hangs below the bar; when the bar is hidden it is the ~44px touch zone at the top -->
+  <button id="grabber" class="grabber" type="button" aria-label="Izvēlne" aria-expanded="true" aria-controls="chrome"><span class="pill"></span></button>
+</div>
+<main>
   <div id="viewer"></div>
   <div id="notes-panel" hidden><ul class="list" id="notes"></ul></div>
 </main>
 <button id="sel-btn" type="button">✎ Piezīme</button>
+<div id="toc-backdrop" class="sheet-backdrop"></div>
+<div id="toc-sheet" class="sheet toc-sheet" role="dialog" aria-label="Saturs">
+  <div class="grab"></div>
+  <div class="row"><h3 class="grow" style="margin:0">Saturs</h3><button id="toc-close">Aizvērt</button></div>
+  <div id="goto-page" class="card">
+    <label for="page-input"><b>Pāriet uz lapu</b></label>
+    <div class="row"><input id="page-input" type="number" inputmode="numeric" min="1" style="width:6em">
+      <span class="muted" id="page-of"></span><span class="grow"></span><button id="page-go" class="primary">Iet</button></div>
+    <div class="muted" id="page-current"></div>
+  </div>
+  <div id="goto-fraction" class="card" hidden>
+    <label for="fraction-input"><b>Pāriet uz vietu</b> <span class="muted" id="fraction-label"></span></label>
+    <div class="row"><input id="fraction-input" type="range" min="0" max="100" step="1" class="grow">
+      <button id="fraction-go" class="primary">Iet</button></div>
+  </div>
+  <ul class="list toc-list" id="toc-list"></ul>
+</div>
 <script type="module" src="js/epub-common.js"></script>
 </body>
 </html>
