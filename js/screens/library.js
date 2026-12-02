@@ -13,6 +13,11 @@ const SECTION = { all: 'Visi avoti', book: 'Grāmatas', audio: 'Audio', video: '
 const inFilter = (s, f) => f === 'all' || (f === 'book' && (s.kind === 'ebook' || s.kind === 'pdf')) || (f === 'audio' && s.kind === 'audiobook') || (f === 'video' && s.kind === 'youtube');
 const fold = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const KIND_LABEL = { ebook: 'EPUB', pdf: 'PDF', audiobook: 'Audio', youtube: 'Video' };
+/** PDF notes in place order: page, then top of the first highlighted line */
+export const pdfOrder = (a, b) => ((a.pos?.page ?? 0) - (b.pos?.page ?? 0)) || ((a.pos?.rects?.[0]?.[1] ?? -1) - (b.pos?.rects?.[0]?.[1] ?? -1));
+/** the app route to a note's place: audio time, PDF page or EPUB CFI */
+export const placeHref = (s, n) => s.kind === 'audiobook' ? `${routeFor(s)}?at=${n.pos.file}:${(+n.pos.t).toFixed(2)}`
+  : s.kind === 'pdf' ? `${routeFor(s)}?page=${n.pos?.page ?? n.page ?? 1}` : `${routeFor(s)}?at=${encodeURIComponent(n.pos)}`;
 export const routeFor = s => s.kind === 'audiobook' ? `#/audio/${encodeURIComponent(s.id)}` : s.kind === 'youtube' ? `#/notes/${encodeURIComponent(s.id)}` : `#/book/${encodeURIComponent(s.id)}`;
 
 // kept while the app runs, so coming back from a book keeps the filter and search
@@ -78,7 +83,7 @@ export async function mount(el) {
   function noteHref(n) {
     const s = n.src;
     if (s.removedAt) return `#/notes/${encodeURIComponent(s.id)}`;
-    return s.kind === 'audiobook' ? `${routeFor(s)}?at=${n.pos.file}:${(+n.pos.t).toFixed(2)}` : `${routeFor(s)}?at=${encodeURIComponent(n.pos)}`;
+    return placeHref(s, n);
   }
   function noteHit(n, q) {
     const s = n.src;
@@ -109,7 +114,7 @@ export async function mount(el) {
       body.innerHTML = `${errorHtml()}<div class="empty" id="empty">
         <div class="empty-icon">${icon.open}</div>
         <h2>Bibliotēka ir tukša</h2>
-        <p>Pievieno EPUB grāmatas vai audiogrāmatas (MP3, M4A, M4B). Vairāki audio faili kopā kļūst par vienu grāmatu. Faili glabājas tikai šajā ierīcē.</p>
+        <p>Pievieno EPUB vai PDF grāmatas vai audiogrāmatas (MP3, M4A, M4B). Vairāki audio faili kopā kļūst par vienu grāmatu. Faili glabājas tikai šajā ierīcē.</p>
         <button type="button" class="primary" id="empty-add">Pievienot failus</button></div>`;
       $('#empty-add', body).onclick = pick;
       bindError();

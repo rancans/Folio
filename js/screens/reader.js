@@ -1,4 +1,5 @@
-// EPUB reader (#/book/<id>[?at=<cfi>]) – makets/Reader.dc.html. foliate-js only.
+// EPUB and PDF reader (#/book/<id>[?at=<cfi>] | [?page=<n>]) – makets/Reader.dc.html. foliate-js only;
+// PDFs via pdf-book.js (pdf.js): same shell, Aa = zoom (Visa lapa / Pēc platuma), the app theme around the page.
 // Pull-down drawer bar (grabber at the top), "Aa" sheet (size, theme, line spacing, margins, page scans),
 // Saturs sheet (chapters + go to page), bottom status, selection pill (Izcelt | Piezīme) below the selection,
 // tap on a highlight opens its note.
@@ -10,6 +11,7 @@ import { sources, files as filesDB, annotations, settings } from '../db.js';
 import { $, esc, toast, icon, FolioError } from '../ui.js';
 import { attachGestures } from '../gestures.js';
 import * as foliate from '../epub-foliate.js';
+import { effective as appTheme } from '../theme.js';
 import { noteSheet } from '../note-sheet.js';
 
 const listIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>';
@@ -23,6 +25,7 @@ const TEMPLATE = `
     <a class="icon-btn back" href="#/library" aria-label="Atpakaļ uz bibliotēku">${icon.back}</a>
     <h1 id="title"></h1>
     <div class="rb-actions">
+      <button type="button" class="icon-btn" id="page-note-btn" aria-label="Piezīme lapai" hidden>${pencil}</button>
       <button type="button" class="icon-btn" id="toc-btn" aria-label="Saturs">${listIcon}</button>
       <button type="button" class="icon-btn aa-btn" id="aa-btn" aria-label="Burtu izmērs un tēma">Aa</button>
       <a class="icon-btn notes-btn" id="notes-link" aria-label="Piezīmes">${icon.bookmark}<span id="ncount">0</span></a>
@@ -59,7 +62,13 @@ const TEMPLATE = `
 </div>
 <div id="aa-sheet" class="sheet aa-sheet" role="dialog" aria-label="Burtu izmērs un tēma">
   <div class="grab"></div>
-  <div class="sheet-head"><span></span><h3>Teksts</h3><button type="button" class="link-btn strong" id="aa-close">Gatavs</button></div>
+  <div class="sheet-head"><span></span><h3 id="aa-title">Teksts</h3><button type="button" class="link-btn strong" id="aa-close">Gatavs</button></div>
+  <div id="aa-zoom" hidden>
+    <div class="aa-label" id="zoom-label">Mērogs</div>
+    <div class="segmented seg2" id="zoom-row" role="group" aria-labelledby="zoom-label">${[['fit-page', 'Visa lapa'], ['fit-width', 'Pēc platuma']].map(([k, t]) => `<button type="button" data-zoom="${k}">${t}</button>`).join('')}</div>
+    <p class="sheet-foot">PDF lapas krāsas paliek kā failā; ap lapu – lietotnes tēma (Iestatījumi → Izskats).</p>
+  </div>
+  <div id="aa-text">
   <div class="aa-size">
     <button type="button" class="round-ghost aa-small" id="font-dec" aria-label="Mazāks burts">A</button>
     <input type="range" id="font-range" min="${FONT_MIN}" max="${FONT_MAX}" step="${FONT_STEP}" aria-label="Burtu izmērs">
@@ -74,6 +83,7 @@ const TEMPLATE = `
   <div class="segmented seg3" id="margin-row">${['Šauras', 'Vidējas', 'Platas'].map((t, i) => `<button type="button" data-margin="${i}">${t}</button>`).join('')}</div>
   <label class="switch-row"><span>Slēpt lapu skenējumus</span><input type="checkbox" role="switch" id="hide-scans"></label>
   <p class="sheet-foot">Izmērs, rindstarpa un malas tiek atcerētas katrai grāmatai; tēma – visām.</p>
+  </div>
 </div>`;
 
 export async function mount(el, route) {
@@ -110,6 +120,7 @@ export async function mount(el, route) {
   pill.addEventListener('pointerdown', () => clearTimeout(hideTimer));
   const takeSelection = () => { const sel = state.sel; pill.classList.remove('show'); state.sel = null; state.engine?.clearSelection(); return sel; };
   const notePage = () => state.location?.pageEnd || state.location?.page || null;
+  state.keyNote = () => keyNote();
   async function addNote(sel, data) {
     const note = await annotations.add({ sourceId: state.bookId, pos: sel.cfi, quote: sel.quote, chapter: sel.chapter || state.location?.chapter || '', page: notePage(), fraction: state.location?.fraction ?? null, ...data });
     state.notes.push(note);
@@ -131,14 +142,14 @@ export async function mount(el, route) {
   };
   // tap on a highlight → its note (edit / delete)
   async function onAnnotation(cfi) {
-    const note = [...state.notes].reverse().find(n => n.pos === cfi);
+    const note = [...state.notes].reverse().find(n => foliate.posKey(n.pos) === foliate.posKey(cfi));
     if (!note) return;
     const r = await noteSheet({ title: 'Piezīme', quote: note.quote, comment: note.comment, tags: note.tags ?? [], canDelete: true });
     if (!r) return;
     if (r.delete) {
       await annotations.remove(note.id);
       state.notes = state.notes.filter(n => n !== note);
-      if (!state.notes.some(n => n.pos === cfi)) { try { await state.engine?.removeHighlight(cfi); } catch (e) { console.warn(e); } }
+      if (!state.notes.some(n => foliate.posKey(n.pos) === foliate.posKey(note.pos))) { try { await state.engine?.removeHighlight(note.pos); } catch (e) { console.warn(e); } }
       toast('Piezīme izdzēsta');
     } else {
       Object.assign(note, await annotations.update(note.id, { comment: r.comment, tags: r.tags, type: r.comment || r.tags.length ? 'note' : 'highlight' }));
@@ -172,11 +183,13 @@ export async function mount(el, route) {
   }
   async function keyNote() {
     if (state.sel) { $('#sel-note').click(); return; }
-    const cfi = state.location?.cfi; if (!cfi) return;
+    // EPUB: the CFI of the screen; PDF: the page (no rectangles = nothing to highlight)
+    const pos = state.engine?.isPdf ? (state.location?.page ? { page: +state.location.page } : null) : state.location?.cfi;
+    if (!pos) return;
     const where = [state.location?.chapter, notePage() ? `lpp. ${notePage()}` : null].filter(Boolean).join(' · ');
     const r = await noteSheet({ title: 'Piezīme lapai', where });
     if (!r || (!r.comment && !r.tags.length)) return;
-    const note = await annotations.add({ sourceId: state.bookId, type: 'note', pos: cfi, quote: '', chapter: state.location?.chapter || '', page: notePage(), fraction: state.location?.fraction ?? null, comment: r.comment, tags: r.tags });
+    const note = await annotations.add({ sourceId: state.bookId, type: 'note', pos, quote: '', chapter: state.location?.chapter || '', page: notePage(), fraction: state.location?.fraction ?? null, comment: r.comment, tags: r.tags });
     state.notes.push(note);
     renderCount();
     toast('Piezīme saglabāta');
@@ -249,7 +262,8 @@ export async function mount(el, route) {
   setChrome(true);
 
   // foliate's paginator handles horizontal swipes itself, also on its margins, so only taps here.
-  attachGestures($('#viewer'), { onTap, getSelection: () => document.getSelection() });
+  attachGestures($('#viewer'), { onTap, getSelection: () => document.getSelection(),
+    onSwipe: dir => { if (!state.engine?.isPdf) return; onUserAct(); dir === 'next' ? state.engine.next() : state.engine.prev(); } });
 
   // print pages on screen: "42", or "42–43" when a page break is on this screen
   const pageText = l => l.pageEnd && l.pageEnd !== l.page ? `${l.page}–${l.pageEnd}` : l.page;
@@ -265,8 +279,11 @@ export async function mount(el, route) {
   function renderStatus() {
     const l = state.location; if (!l) return;
     const parts = [];
-    if (l.chapterNo) parts.push(`${l.chapterNo}. nodaļa`); else if (l.chapter) parts.push(l.chapter);
-    if (l.pagesLeft != null) parts.push(l.pagesLeft === 0 ? 'nodaļas beigas' : `${l.pagesLeft} lpp. līdz beigām`);
+    if (l.pagesKind === 'pdf') {
+      if (l.chapter) parts.push(l.chapter);
+      parts.push(`lpp. ${l.page} no ${state.engine?.pageCount ?? state.lastPage}`);
+    } else if (l.chapterNo) parts.push(`${l.chapterNo}. nodaļa`); else if (l.chapter) parts.push(l.chapter);
+    if (l.pagesKind !== 'pdf' && l.pagesLeft != null) parts.push(l.pagesLeft === 0 ? 'nodaļas beigas' : `${l.pagesLeft} lpp. līdz beigām`);
     status(parts.join(' · '));
     const pct = l.fraction != null ? Math.round(l.fraction * 100) : null;
     $('#status-pct').textContent = pct != null ? `${pct}%` : '';
@@ -275,12 +292,14 @@ export async function mount(el, route) {
     st.dataset.page = l.page ?? ''; st.title = [l.page && state.lastPage ? `lpp. ${pageText(l)} no ${state.lastPage}` : '', l.chapter].filter(Boolean).join(' · ');
   }
   function onRelocate({ cfi, chapter, tocHref, page, pageEnd, fraction, chapterNo, pagesLeft, pagesKind }) {
+    if (pagesKind === 'pdf') cfi = `page:${page}`; // a PDF position is its page
     // first page turn = a relocation shortly after a user action (foliate also relocates on its own while laying out)
     if (state.opened && !autoHidden && Date.now() - lastAct < 2000 && cfi !== state.location?.cfi) { autoHidden = true; setChrome(false); }
     state.location = { cfi, chapter, tocHref, page, pageEnd, fraction, chapterNo, pagesLeft, pagesKind };
     renderStatus();
     clearTimeout(relocTimer);
-    saveSoon = () => sources.setProgress(state.bookId, { pos: cfi, fraction, label: chapter || '' });
+    const pos = pagesKind === 'pdf' ? { page: +page } : cfi;
+    saveSoon = () => sources.setProgress(state.bookId, { pos, fraction, label: chapter || '' });
     relocTimer = setTimeout(() => { saveSoon(); saveSoon = null; }, 300);
   }
 
@@ -317,8 +336,17 @@ export async function mount(el, route) {
     for (const b of el.querySelectorAll('[data-lh]')) b.setAttribute('aria-pressed', String(+b.dataset.lh === p.lh));
     for (const b of el.querySelectorAll('[data-margin]')) b.setAttribute('aria-pressed', String(+b.dataset.margin === p.margin));
     $('#hide-scans').checked = !!p.hideScans;
+    for (const b of el.querySelectorAll('[data-zoom]')) b.setAttribute('aria-pressed', String(b.dataset.zoom === (p.zoom || 'fit-page')));
   }
+  $('#zoom-row').onclick = async e => {
+    const b = e.target.closest('[data-zoom]'); if (!b) return;
+    state.prefs.zoom = b.dataset.zoom;
+    state.engine?.setZoom(state.prefs.zoom);
+    renderAa();
+    await sources.update(state.bookId, s => { s.reader = { ...state.prefs }; });
+  };
   function applyThemeChrome() {
+    if (state.isPdf) state.theme = appTheme(); // PDF: the app's light/dark around the page
     const t = foliate.THEMES[state.theme] ?? foliate.THEMES.light;
     el.dataset.theme = state.theme;
     $('#viewer').style.background = t.bg;          // = the book page: nothing light shows through while turning
@@ -394,7 +422,7 @@ export async function mount(el, route) {
       await e.goTo(items[+li.dataset.toc].href);
     };
     // go to print page, or to a place (fraction) when the book has no page list
-    const hasPages = e.pageList.length > 0;
+    const hasPages = e.pageList.length > 0 || e.isPdf;
     $('#goto-page').hidden = !hasPages;
     $('#goto-fraction').hidden = hasPages;
     if (hasPages) {
@@ -412,6 +440,13 @@ export async function mount(el, route) {
   const closeToc = closeSheet;
   async function goToPage(n) {
     const e = state.engine, list = e.pageList, want = String(n).trim();
+    if (e.isPdf) {
+      const k = Math.round(+want);
+      if (!(k >= 1 && k <= e.pageCount)) { toast(`Lapa ${want} nav atrasta`); return false; }
+      closeToc(); onUserAct(); setChrome(false);
+      await e.goTo(k - 1);
+      return true;
+    }
     let item = list.find(p => p.label?.trim() === want);
     if (!item && isNum(want)) {
       // nearest numbered page at or after N (page lists can have gaps)
@@ -437,10 +472,19 @@ export async function mount(el, route) {
   try {
     const src = await sources.get(route.id);
     if (src?.orphan) throw new FolioError('missing', 'Grāmatas fails nav šajā ierīcē', { sourceId: src.id });
-    if (!src || src.removedAt || src.kind !== 'ebook') throw new FolioError('nosource', 'Grāmata nav atrasta');
+    if (!src || src.removedAt || (src.kind !== 'ebook' && src.kind !== 'pdf')) throw new FolioError('nosource', 'Grāmata nav atrasta');
+    const isPdf = state.isPdf = src.kind === 'pdf';
     const [file0] = await filesDB.bySource(src.id);
     if (!file0) throw new FolioError('missing', 'Grāmatas fails nav atrasts', { sourceId: src.id });
-    state.prefs = { font: await settings.get('readerFont'), lh: 1, margin: 1, hideScans: !!(await settings.get('readerHideScans')), ...(src.reader ?? {}) };
+    state.prefs = isPdf ? { zoom: 'fit-page', ...(src.reader ?? {}) }
+      : { font: await settings.get('readerFont'), lh: 1, margin: 1, hideScans: !!(await settings.get('readerHideScans')), ...(src.reader ?? {}) };
+    if (isPdf) {
+      // PDF: Aa is the zoom only; a page note button for scans (nothing to select there)
+      $('#aa-text').hidden = true; $('#aa-zoom').hidden = false; $('#aa-title').textContent = 'Skats';
+      $('#aa-btn').setAttribute('aria-label', 'Mērogs'); $('#aa-sheet').setAttribute('aria-label', 'Skats');
+      $('#page-note-btn').hidden = false;
+      $('#page-note-btn').onclick = () => { onUserAct(); keyNote(); };
+    }
     state.hideScans = !!state.prefs.hideScans;
     state.theme = (await settings.get('readerTheme')) || 'light';
     applyThemeChrome();
@@ -451,24 +495,32 @@ export async function mount(el, route) {
     sources.touch(src.id);
     let raw;
     try { raw = await store.getFile(file0.id, file0.backend); } catch (e) { throw new FolioError('missing', e.message, { sourceId: src.id }); }
-    const file = new File([raw], file0.name || 'book.epub', { type: 'application/epub+zip' });
+    const file = new File([raw], file0.name || (isPdf ? 'book.pdf' : 'book.epub'), { type: isPdf ? 'application/pdf' : 'application/epub+zip' });
     const at = route.query?.get('at');
+    const pageParam = parseInt(route.query?.get('page'), 10);
     const t0 = performance.now();
     // print page labels come in before the first relocate, so the status can say "lpp. N no M"
     try {
-      state.engine = await foliate.open($('#viewer'), file, {
-        lastCfi: at || src.progress?.pos || null, font: state.prefs.font, hideScans: state.hideScans, theme: state.theme,
+      let book = file;
+      if (isPdf) { const { makePDF } = await import('../pdf-book.js'); book = await makePDF(file); }
+      state.engine = await foliate.open($('#viewer'), book, {
+        pdf: isPdf, zoom: state.prefs.zoom, lastPage: pageParam > 0 ? pageParam : src.progress?.pos?.page ?? null,
+        lastCfi: isPdf ? null : at || src.progress?.pos || null, font: state.prefs.font, hideScans: state.hideScans, theme: state.theme,
         lineHeight: foliate.LINE_HEIGHTS[state.prefs.lh] ?? foliate.LINE_HEIGHTS[1], margin: foliate.MARGINS[state.prefs.margin] ?? foliate.MARGINS[1],
         onSelection, onRelocate, onTap, onKey, onUserAct, onAnnotation,
         onBusy: busy => { if (busy) status('Ielādē…'); else renderStatus(); },
-        onBook: book => { state.lastPage = lastPageLabel(book.pageList ?? []); },
+        onBook: book => { state.lastPage = isPdf ? String(book.sections.length) : lastPageLabel(book.pageList ?? []); },
         highlights: () => state.notes.map(n => n.pos),
       });
     } catch (e) { console.error(e); throw new FolioError('corrupt', e.message, { sourceId: src.id }); }
     state.openMs = Math.round(performance.now() - t0);
     setTimeout(() => { state.opened = true; }, 0);
     for (const n of state.notes) { try { await state.engine.addHighlight(n.pos); } catch (e) { console.warn('highlight', e); } }
-    cleanups.push(() => { try { state.engine?.view?.close?.(); } catch {} state.engine?.view?.remove(); });
+    cleanups.push(() => { try { state.engine?.view?.close?.(); } catch {} state.engine?.view?.remove(); try { state.engine?.view?.book?.destroy?.(); } catch {} });
+    if (isPdf) { // the app theme can change while reading (Auto + system switch)
+      const mq = matchMedia('(prefers-color-scheme: dark)'), onScheme = () => applyThemeChrome();
+      mq.addEventListener('change', onScheme); cleanups.push(() => mq.removeEventListener('change', onScheme));
+    }
 
   } catch (e) { dispose(); throw e; } // the error screen replaces the reader: no key handlers left behind
   return dispose;

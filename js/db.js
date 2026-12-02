@@ -4,17 +4,17 @@
 //   sources      {id, kind: 'ebook'|'pdf'|'audiobook'|'youtube', title, author, coverBlob?, fileIds[], durationSec?,
 //                 chapters[], progress: {pos, fraction, label?, updatedAt}|null, furthest: {pos, fraction, updatedAt}|null,
 //                 addedAt, lastOpenedAt, obsidianPath?, removedAt?}
-//                 pos is kind specific: ebook → CFI string; audiobook → {file: index, t: seconds}
+//                 pos is kind specific: ebook → CFI string; pdf → {page} (1-based); audiobook → {file: index, t: seconds}
 //                 audiobook furthest = {pos: {file, t}, absSec, updatedAt} (continuous-listening rule, furthest.js);
 //                 rate?: playback speed for this book
-//                 reader?: ebook look {font: %, lh: 0..2, margin: 0..2, hideScans} (theme is the global setting)
+//                 reader?: ebook look {font: %, lh: 0..2, margin: 0..2, hideScans} (theme is the global setting); pdf {zoom: 'fit-page'|'fit-width'}
 //                 chapters (audiobook): [{title, file, t, abs}] (0.1.0 records: {title, file, start})
 //                 removedAt: the source was deleted but its notes were kept (tombstone, hidden in the library)
 //                 orphan: restored from a backup without its file ("Trūkst fails"); relinked when the file is added
 //                 lastExportedAt: last Obsidian/JSON export of its notes
 //   files        {id, sourceId, order, name, mime, size, durationSec?, backend: 'opfs-writable'|'opfs-worker'|'idb'}
 //                 the bytes live in store.js (OPFS file named by id, or the `blobs` store below)
-//   annotations  {id, sourceId, type: 'note'|'highlight'|'bookmark', pos, quote?, comment, tags[], chapter?, page?, fraction?,
+//   annotations  {id, sourceId, type: 'note'|'highlight'|'bookmark', pos (as source pos; pdf highlights {page, rects: [[x, y, w, h] page fractions]}), quote?, comment, tags[], chapter?, page?, fraction?,
 //                 createdAt, updatedAt, deleted?}
 //   settings     {key, value}
 //   blobs        IndexedDB fallback for file bytes (out-of-line key = file id)

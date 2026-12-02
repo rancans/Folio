@@ -1,4 +1,4 @@
-// Notes of one source (#/notes/<id>) – makets/Notes.dc.html, for ebooks and audiobooks.
+// Notes of one source (#/notes/<id>) – makets/Notes.dc.html, for ebooks, PDFs and audiobooks.
 // Grouped by chapter (sorted by place) or newest first (sorted by time); tap = jump to the place;
 // swipe left or long press = Rediģēt / Dzēst (soft delete). Export bar: Obsidian Markdown (share sheet / download),
 // JSON, obsidian:// URL, copy (js/export.js).
@@ -6,7 +6,7 @@ import { $, esc, fmtTime, toast, icon } from '../ui.js';
 import { sources, files as filesDB, annotations, settings } from '../db.js';
 import { compare as compareCFI } from '../../vendor/foliate-js/epubcfi.js';
 import { noteSheet, actionSheet } from '../note-sheet.js';
-import { routeFor } from './library.js';
+import { routeFor, placeHref, pdfOrder } from './library.js';
 import { confirmSheet, copyText } from '../ui.js';
 import * as X from '../export.js';
 
@@ -40,6 +40,7 @@ export async function mount(el, route) {
 
   const byPlace = (a, b) => {
     if (audio) return absOf(a) - absOf(b);
+    if (src.kind === 'pdf') return pdfOrder(a, b);
     try { return compareCFI(a.pos, b.pos); } catch { return 0; }
   };
   const groupTitle = n => {
@@ -51,7 +52,7 @@ export async function mount(el, route) {
   };
   // ebook location: print page when known; the chapter only when the list is not grouped by chapter already
   const where = n => audio ? fmtTime(absOf(n)) : n.page ? `lpp. ${n.page}` : sort === 'time' ? (n.chapter || '') : '';
-  const href = n => src.removedAt ? null : audio ? `${routeFor(src)}?at=${n.pos.file}:${n.pos.t.toFixed(2)}` : `${routeFor(src)}?at=${encodeURIComponent(n.pos)}`;
+  const href = n => src.removedAt ? null : placeHref(src, n);
 
   function card(n) {
     const h = href(n);

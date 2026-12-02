@@ -47,9 +47,9 @@ export function progressOf(src, files = []) {
 export const appBase = () => location.origin + location.pathname;
 const enc = s => encodeURIComponent(s).replace(/[()!*']/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 export function deepLink(src, n, base) {
-  return src.kind === 'audiobook'
-    ? `${base}#/audio/${enc(src.id)}?at=${n.pos.file}:${(+n.pos.t).toFixed(2)}`
-    : `${base}#/book/${enc(src.id)}?at=${enc(n.pos)}`;
+  if (src.kind === 'audiobook') return `${base}#/audio/${enc(src.id)}?at=${n.pos.file}:${(+n.pos.t).toFixed(2)}`;
+  if (src.kind === 'pdf') return `${base}#/book/${enc(src.id)}?page=${n.pos?.page ?? n.page ?? 1}`;
+  return `${base}#/book/${enc(src.id)}?at=${enc(n.pos)}`;
 }
 
 // ---------- block ids: ^f-xxxx (first hex of the id after its 'a-' prefix), unique within the file ----------
@@ -81,6 +81,9 @@ export function grouped(src, notes, files = []) {
       const ch = P.chapterOf(P.abs(n));
       push(ch?.title || n.chapter || files[n.pos?.file]?.title || src.title, { n, label: fmtTime(P.abs(n)) });
     }
+  } else if (src.kind === 'pdf') {
+    const order = (a, b) => ((a.pos?.page ?? 0) - (b.pos?.page ?? 0)) || ((a.pos?.rects?.[0]?.[1] ?? -1) - (b.pos?.rects?.[0]?.[1] ?? -1));
+    for (const n of [...live].sort(order)) push(n.chapter || 'Piezīmes', { n, label: `lpp. ${n.pos?.page ?? n.page}` });
   } else {
     for (const n of [...live].sort(byCFI)) {
       const label = n.page ? `lpp. ${n.page}` : [n.chapter, n.fraction != null ? `${Math.round(n.fraction * 100)}%` : null].filter(Boolean).join(' · ') || 'Vieta grāmatā';

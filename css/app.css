@@ -440,3 +440,4 @@ body.has-mini .screen-notes .notes-list { padding-bottom: calc(300px + env(safe-
 .error-state .empty-icon { font-size: 36px; font-weight: 700; color: var(--danger); }
 .error-state .btn { min-height: 50px; padding: 0 24px; border-radius: 14px; }
 .search label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; } /* the input itself draws no ring */
+.segmented.seg2 { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -1,4 +1,4 @@
-# Folio · fāze 6
+# Folio · fāze 6b
 
 Personīga lasīšanas un klausīšanās lietotne iPhone tālrunim (PWA, instalē caur Safari → “Pievienot sākuma ekrānam”). Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu, darbojas bezsaistē.
 
@@ -20,7 +20,7 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `index.html` + `js/app.js` – viena lapa ar maršrutiem: `#/library`, `#/book/<id>`, `#/audio/<id>`, `#/notes/<id>`, `#/settings` (piezīmes saitē var būt `?at=<cfi>` vai `?at=<fails>:<sek>`).
 - `js/db.js` – IndexedDB `folio-app` (shēma 1): `sources`, `files`, `annotations`, `settings` (+ `blobs` – rezerves vieta failu baitiem). Lauku apraksts faila sākumā.
 - `js/store.js` – failu baiti OPFS (vai IndexedDB), rakstīti 4 MB gabalos.
-- `js/import.js` – “+”: katrs EPUB → grāmata (nosaukums, autors, vāks no grāmatas); visi kopā izvēlētie audio faili → viena audiogrāmata (kārtoti pēc nosaukuma; nosaukums/autors/vāks no ID3 vai MP4 birkām, citādi no failu nosaukumiem un krāsains vāks).
+- `js/import.js` – “+”: katrs PDF → PDF avots (nosaukums/autors no PDF metadatiem, citādi faila nosaukums; vāks = 1. lappuse); katrs EPUB → grāmata (nosaukums, autors, vāks no grāmatas); visi kopā izvēlētie audio faili → viena audiogrāmata (kārtoti pēc nosaukuma; nosaukums/autors/vāks no ID3 vai MP4 birkām, citādi no failu nosaukumiem un krāsains vāks).
 - `js/audio-engine.js` – viens `<audio>` visai lietotnei (atskaņošana turpinās, pārejot starp ekrāniem), nodaļas, ātrums, miega taimeris, Media Session, pozīcijas saglabāšana (ik 5 s, pauzē, aizverot/paslēpjot lietotni).
 - `js/furthest.js` – “tālākās vietas” noteikums: vieta kļūst par tālāko tikai pēc ≥ 60 s (iestatījums `furthestThresholdSec`) nepārtrauktas klausīšanās; pārlēcieni, nodaļu maiņa un ātruma maiņa sāk skaitīšanu no jauna, bet tālāko vietu nekustina. Laiks skaitīts audio sekundēs (60 s pie 2× = 30 s pulksteņa laika); pauze skaitīšanu nepārtrauc.
 - `js/screens/` – bibliotēka, lasītājs (makets Reader: nolaižamā josla ar “Aa”, Saturs ar “Pāriet uz lapu”, statuss apakšā, iezīmējuma poga “Izcelt | Piezīme”), atskaņotājs, piezīmes (makets Notes), iestatījumi, mini atskaņotājs.
@@ -28,6 +28,7 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `js/export.js` – vienas grāmatas piezīmju eksports: Obsidian Markdown (`Autors – Nosaukums.md` mapē `50_Lasisana/…`, frontmatter, nodaļas, saites atpakaļ uz vietu, bloku id `^f-xxxx`), JSON, `obsidian://new` saite, kopīgošana (iOS kopīgošanas lapa) vai lejupielāde.
 - `js/backup.js` – pilna rezerves kopija (viens JSON: avoti bez failiem, visas piezīmes arī dzēstās, iestatījumi), imports ar apvienošanu (jaunākā versija uzvar, atkārtots imports neko nemaina), “trūkst faila” ieraksti un to piesaiste, kad grāmatu pievieno vēlreiz, atgādinājuma loģika.
 - `js/theme.js` – lietotnes tēma Auto/Gaiša/Tumša (`<html data-theme>`, statusa joslas krāsa `theme-color`; izvēle arī `localStorage`, lai pirmais kadrs jau ir pareizā krāsā).
+- `js/pdf-book.js` – PDF kā foliate-js grāmata (fiksēts izkārtojums, viena lappuse ekrānā) ar pdf.js: fails tiek lasīts pa gabaliem (100+ MB PDF netiek nolasīts viss), lappuses zīmē tikai, kad tās parādās, pdf.js darbs notiek worker; teksta slānis iezīmēšanai, izcēlumi kā taisnstūri lappuses daļās. Saturs = PDF grāmatzīmes (outline).
 - `js/epub-foliate.js` – foliate-js adapteris: tēmas (Gaiša/Sēpija/Tumša), rindstarpa, malas, izcēlumi, lapu pāršķiršana (īsa pāršķiršanas laikā pieskāriens tiek ielikts rindā; lielas nodaļas ielādes laikā – nē, statusā “Ielādē…”).
 - `icons/` – ikonas: `icon-192/512` (any), `icon-maskable-192/512` (Android/Chromium, attēls drošajā 80 % aplī), `apple-touch-icon` 180/167/152/120 (iPhone/iPad), `favicon-32`.
 - `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi; nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
@@ -37,6 +38,7 @@ Dizains: `makets/project` (apstiprināts). Gaišais un tumšais režīms pēc si
 ## Lietošana
 
 - **Pievienot**: “+” bibliotēkā. Pirmajā reizē lietotne lūdz pastāvīgu krātuvi.
+- **PDF**: lasītājs tas pats (josla ar rokturi, pieskāriens malās / pavilkšana / tastatūra šķir lappuses, Saturs no PDF grāmatzīmēm, “Pāriet uz lapu”). “Aa” → mērogs “Visa lapa” / “Pēc platuma”; ap lappusi – lietotnes tēma. Teksta PDF: iezīmē → “Izcelt” / “Piezīme” ar citātu. Skenētam PDF (bez teksta) – zīmuļa poga joslā (vai N) → “Piezīme lapai”. Saite `#/book/<id>?page=N` atver lappusi N; eksportā `### [lpp. N](saite)`, mape `50_Lasisana/PDF/`.
 - **Tastatūra** (iPad/Mac/PC): lasītājā ←/→, ↑/↓, PageUp/PageDown, atstarpe (Shift+atstarpe – atpakaļ) šķir lapas, N – piezīme (iezīmētajam tekstam vai šai lapai); atskaņotājā atstarpe – atskaņot/pauze, ← 15 s atpakaļ, → 30 s uz priekšu, N – piezīme; Esc aizver jebkuru lapu.
 - **Kļūdas**: ja krātuve pilna vai fails nav nolasāms, bibliotēkā paliek kartīte “Neizdevās pievienot” (citi faili tiek pievienoti, pusē palikušais izdzēsts); ja grāmatas fails pazudis (iOS to izdzēsa), lasītājs/atskaņotājs rāda “Fails nav atrasts” ar saiti uz piezīmēm. Iestatījumos aizņemtā vieta ar % un brīdinājums no 80 %.
 - **Dzēst**: ilgi turi vāku (datorā – labā poga) → “Dzēst”. Piezīmes paliek, ja vien neatzīmē “Dzēst arī piezīmes”.
@@ -52,6 +54,18 @@ Dizains: `makets/project` (apstiprināts). Gaišais un tumšais režīms pēc si
 - [ ] Aizver lietotni pilnībā, atver vēlreiz: vai viss saglabājies (faili, pozīcijas, piezīmes)?
 - [ ] Lidmašīnas režīmā: vai lietotne atveras, grāmata atveras, audio skan?
 - [ ] Iestatījumi: “Pastāvīga krātuve” – Jā/Nē? Tumšais režīms (sistēmas iestatījums) izskatās labi?
+
+## Fāze 6b (PDF) – pārbaude iPhone
+
+- [ ] “+” → izvēlies PDF (no Faili/OneDrive): vai bibliotēkā ir vāks (1. lappuse), nosaukums, “PDF”? Filtrs “Grāmatas” to rāda.
+- [ ] Atver: lappuse ietilpst ekrānā, josla “Saturs · lpp. N no M · %”. Pieskaries labajai/kreisajai malai, pavelc pa kreisi/labi – lappuses šķiras. Liela PDF (100+ MB, ja ir) atveras dažās sekundēs un nesalūzt.
+- [ ] Saturs: PDF grāmatzīmes (ja failā ir), “Pāriet uz lapu” ar numuru. “Aa” → “Pēc platuma”: lappuse platumā, var ritināt uz leju; izvēle paliek šim PDF.
+- [ ] Teksta PDF: ilgi turi tekstu, iezīmē rindu → “Izcelt” (dzeltens) un “Piezīme” (citāts redzams). Pieskaries izcēlumam – atveras piezīme. Pēc aizvēršanas/atvēršanas izcēlums ir vietā arī pie cita mēroga.
+- [ ] Skenēts PDF: iezīmēt nevar; zīmuļa poga joslā → “Piezīme lapai” ar “lpp. N”.
+- [ ] Piezīmes → “Eksportēt uz Obsidian”: fails mapē `50_Lasisana/PDF/`, virsraksti `### [lpp. N]`; saite Obsidian atver PDF pareizajā lappusē.
+- [ ] Aizver lietotni, atver: tā pati lappuse. Lidmašīnas režīmā PDF atveras.
+- [ ] Iestatījumi → “Eksportēt visu” un “Importēt rezervi” ar PDF piezīmēm; dzēsts un atkal pievienots PDF atgūst piezīmes.
+- Piezīme: pdf.js 5 vajag iOS 17.4 vai jaunāku. Saites PDF iekšienē (uz citām lappusēm/tīmekli) netiek atvērtas.
 
 ## Fāze 6 (pulēšana) – pārbaude iPhone
 
@@ -133,6 +147,7 @@ Fāzes 0 testi ir `lab/` (iestatījumos “Laboratorija”). Pirms sākuma: Safa
 
 ## Licences (vendor/)
 
-- foliate-js – MIT (`vendor/foliate-js/LICENSE`, commit `vendor/foliate-js/COMMIT`)
+- foliate-js – MIT (`vendor/foliate-js/LICENSE`, commit `vendor/foliate-js/COMMIT`); `js/pdf-book.js` balstās uz tā `pdf.js` adapteri
+- pdf.js (pdfjs-dist) 5.5.207 – Apache-2.0 (`vendor/pdfjs/LICENSE`, versija un sha512 – `vendor/pdfjs/VERSION`); CMaps, standarta fonti (Foxit, Liberation – licences blakus), wasm dekoderi (OpenJPEG, JBIG2, QCMS – licences `vendor/pdfjs/wasm/`)
 
 Tikai testiem (netiek piegādāts lietotnē, nav SW kešā): JSZip 3.10.2 – MIT vai GPLv3 (`tests/vendor/jszip/LICENSE.markdown`), ar to ģenerē testa EPUB failus.

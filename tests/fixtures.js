@@ -504,6 +504,97 @@ async function proseEpub() {
   return out;
 }
 
+// ---------------------------------------------------------------- PDF (phase 6b)
+// Minimal PDF writer: objects + xref, so tests need no PDF tool. opts: {title, author, pages: [{text: [lines], image}],
+// outline: [{title, page}], padMB} – text uses the standard Helvetica font (not embedded: pdf.js needs its
+// standard font data, which also checks the offline copy); image = {w, h, rgb Buffer} drawn full page (a "scan").
+function makePdf(file, { title, author, pages, outline = [], padMB = 0 }) {
+  const objs = []; // index = object number - 1
+  const add = body => { objs.push(body); return objs.length; };
+  const ref = n => `${n} 0 R`;
+  const esc = t => String(t).replace(/[\\()]/g, c => '\\' + c);
+  const catalog = add(null), pagesObj = add(null), font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const W = 420, H = 595;
+  const pageNums = [];
+  for (const pg of pages) {
+    let content = '', res = `/Font << /F1 ${ref(font)} >>`;
+    if (pg.image) {
+      const { w, h, rgb } = pg.image;
+      const data = zlib.deflateSync(rgb);
+      const img = add({ dict: `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${data.length} >>`, data });
+      res += ` /XObject << /Im1 ${ref(img)} >>`;
+      content += `q ${W} 0 0 ${H} 0 0 cm /Im1 Do Q\n`;
+    }
+    if (pg.text?.length) {
+      content += 'BT /F1 11 Tf 36 545 Td 16 TL\n';
+      pg.text.forEach((l, i) => { content += `${i ? 'T* ' : ''}(${esc(l)}) Tj\n`; });
+      content += 'ET\n';
+    }
+    const buf = Buffer.from(content, 'latin1');
+    const c = add({ dict: `<< /Length ${buf.length} >>`, data: buf });
+    pageNums.push(add(`<< /Type /Page /Parent ${ref(pagesObj)} /MediaBox [0 0 ${W} ${H}] /Resources << ${res} >> /Contents ${ref(c)} >>`));
+  }
+  objs[pagesObj - 1] = `<< /Type /Pages /Kids [${pageNums.map(ref).join(' ')}] /Count ${pageNums.length} >>`;
+  let outlineRef = '';
+  if (outline.length) {
+    const root = add(null);
+    const items = outline.map(() => add(null));
+    outline.forEach((o, i) => {
+      objs[items[i] - 1] = `<< /Title (${esc(o.title)}) /Parent ${ref(root)} /Dest [${ref(pageNums[o.page - 1])} /XYZ 0 ${H} 0]` +
+        (i ? ` /Prev ${ref(items[i - 1])}` : '') + (i < items.length - 1 ? ` /Next ${ref(items[i + 1])}` : '') + ' >>';
+    });
+    objs[root - 1] = `<< /Type /Outlines /First ${ref(items[0])} /Last ${ref(items.at(-1))} /Count ${items.length} >>`;
+    outlineRef = ` /Outlines ${ref(root)} /PageMode /UseOutlines`;
+  }
+  if (padMB) { // an unused big stream: the reader must not read it
+    const data = Buffer.alloc(padMB * 1024 * 1024, 0x20);
+    add({ dict: `<< /Length ${data.length} >>`, data });
+  }
+  objs[catalog - 1] = `<< /Type /Catalog /Pages ${ref(pagesObj)}${outlineRef} >>`;
+  const info = add(`<< /Title (${esc(title)}) /Author (${esc(author)}) /Producer (Folio tests) >>`);
+  const parts = [Buffer.from('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n', 'latin1')];
+  let off = parts[0].length;
+  const offsets = [];
+  objs.forEach((o, i) => {
+    offsets.push(off);
+    const b = typeof o === 'string' ? Buffer.from(`${i + 1} 0 obj\n${o}\nendobj\n`, 'latin1')
+      : Buffer.concat([Buffer.from(`${i + 1} 0 obj\n${o.dict}\nstream\n`, 'latin1'), o.data, Buffer.from('\nendstream\nendobj\n', 'latin1')]);
+    parts.push(b); off += b.length;
+  });
+  const xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('') +
+    `trailer\n<< /Size ${objs.length + 1} /Root ${ref(catalog)} /Info ${ref(info)} >>\nstartxref\n${off}\n%%EOF\n`;
+  parts.push(Buffer.from(xref, 'latin1'));
+  fs.writeFileSync(file, Buffer.concat(parts));
+  return file;
+}
+const LOREM = ['It is a truth universally acknowledged, that a single man in', 'possession of a good fortune, must be in want of a wife.',
+  'However little known the feelings or views of such a man may be', 'on his first entering a neighbourhood, this truth is so well fixed.'];
+/** 12 pages of text, outline Ievads (1) / Otra dala (5) / Beigas (10); each page has the word "marker<N>" */
+function textPdf() {
+  const out = path.join(DIR, 'text-book.pdf');
+  if (fs.existsSync(out)) return out;
+  const pages = Array.from({ length: 12 }, (_, i) => ({ text: [`Page ${i + 1} heading marker${i + 1}`, '', ...LOREM, '', `Closing line of page ${i + 1}.`] }));
+  return makePdf(out, { title: 'Teksta PDF', author: 'Testa Autors', pages, outline: [{ title: 'Ievads', page: 1 }, { title: 'Otra dala', page: 5 }, { title: 'Beigas', page: 10 }] });
+}
+/** 4 pages that are only images ("scans", no text layer); no metadata title → the file name */
+function scanPdf() {
+  const out = path.join(DIR, 'skenets-dokuments.pdf');
+  if (fs.existsSync(out)) return out;
+  const w = 210, h = 297;
+  const pages = Array.from({ length: 4 }, (_, p) => {
+    const rgb = Buffer.alloc(w * h * 3, 0xF4);
+    for (let y = 30; y < h - 30; y += 12) for (let x = 25; x < w - 25 - ((y * 7 + p * 13) % 50); x++) { const o = (y * w + x) * 3; rgb[o] = rgb[o + 1] = rgb[o + 2] = 0x30; rgb[o + w * 3] = rgb[o + w * 3 + 1] = rgb[o + w * 3 + 2] = 0x30; }
+    return { image: { w, h, rgb } };
+  });
+  return makePdf(out, { title: '', author: '', pages });
+}
+/** a 30 MB PDF (2 text pages + an unused 30 MB stream): opening it must read only a little */
+function bigPdf() {
+  const out = path.join(DIR, 'liels.pdf');
+  if (fs.existsSync(out)) return out;
+  return makePdf(out, { title: 'Liels PDF', author: '', pages: [{ text: ['Big file, page 1'] }, { text: ['Big file, page 2'] }], padMB: 30 });
+}
+
 async function make() {
   fs.mkdirSync(DIR, { recursive: true });
   return {
@@ -526,6 +617,9 @@ async function make() {
     chQt: chapteredM4b('chapters-qt.m4b', true),
     b3: taggedMp3('book-03.mp3', 4, 550, 'Trešā daļa', false),
     long: audio('long-90.mp3', 90, 500),
+    pdf: textPdf(),
+    scanPdf: scanPdf(),
+    bigPdf: bigPdf(),
   };
 }
 

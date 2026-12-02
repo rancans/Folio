@@ -9,10 +9,12 @@ import { sources, files as filesDB, annotations, newId, settings, tx } from './d
 const ext = name => (name.split('.').pop() || '').toLowerCase();
 export const AUDIO_EXT = ['mp3', 'm4a', 'm4b', 'aac', 'mp4', 'wav', 'ogg', 'opus', 'flac'];
 export const kindOfFile = f => ext(f.name) === 'epub' || f.type === 'application/epub+zip' ? 'ebook'
+  : ext(f.name) === 'pdf' || f.type === 'application/pdf' ? 'pdf'
   : AUDIO_EXT.includes(ext(f.name)) || f.type.startsWith('audio/') ? 'audio' : null;
 export function mimeFor(name, fallback = '') {
   const e = ext(name);
   if (e === 'epub') return 'application/epub+zip';
+  if (e === 'pdf') return 'application/pdf';
   if (e === 'mp3') return 'audio/mpeg';
   if (['m4a', 'm4b', 'aac', 'mp4'].includes(e)) return 'audio/mp4';
   if (e === 'wav') return 'audio/wav';
@@ -275,10 +277,11 @@ function commonTitle(names) {
 export async function importFiles(fileList, onProgress = () => {}) {
   const all = [...fileList];
   const epubs = all.filter(f => kindOfFile(f) === 'ebook');
+  const pdfs = all.filter(f => kindOfFile(f) === 'pdf');
   const audio = all.filter(f => kindOfFile(f) === 'audio').sort(byName);
   const skipped = all.filter(f => !kindOfFile(f)).map(f => f.name);
-  const totalBytes = [...epubs, ...audio].reduce((n, f) => n + f.size, 0) || 1;
-  const steps = epubs.length + audio.length;
+  const totalBytes = [...epubs, ...pdfs, ...audio].reduce((n, f) => n + f.size, 0) || 1;
+  const steps = epubs.length + pdfs.length + audio.length;
   let doneBytes = 0, step = 0;
   const created = [];
 
@@ -321,6 +324,19 @@ export async function importFiles(fileList, onProgress = () => {}) {
       const rec = await copy(f, sourceId, 0);
       created.push(await sources.add({ id: sourceId, kind: 'ebook', title: meta.title || stripExt(f.name), author: meta.author,
         coverBlob: meta.coverBlob, fileIds: [rec.id], chapters: meta.chapters ?? [] }));
+    } catch (e) { await failing([f.name], e); }
+  }
+
+  // PDF: title/author from its metadata (else the file name), cover = page 1; pdf.js loads only for PDFs
+  for (const f of pdfs) {
+    written = [];
+    try {
+      let meta = {};
+      try { const { readPdfMeta } = await import('./pdf-book.js'); meta = await readPdfMeta(f); } catch (e) { console.warn('pdf meta', f.name, e); }
+      const sourceId = newId('s-');
+      const rec = await copy(f, sourceId, 0, meta.pages ? { pages: meta.pages } : {});
+      created.push(await sources.add({ id: sourceId, kind: 'pdf', title: meta.title || stripExt(f.name), author: meta.author,
+        coverBlob: meta.coverBlob ? await shrinkCover(meta.coverBlob) : null, fileIds: [rec.id] }));
     } catch (e) { await failing([f.name], e); }
   }
 

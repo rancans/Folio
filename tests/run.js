@@ -48,7 +48,7 @@ test('SW precache list covers every shipped file and version matches', async () 
       // lab/ = phase-0 risk tests, online only (not precached)
       if (e.name.startsWith('.') || ['tests', 'node_modules', 'lab'].includes(rel)) continue;
       if (e.isDirectory()) walk(rel);
-      else if (/\.(html|js|css|json|png)$/.test(e.name) && rel !== 'sw.js') shipped.push(rel);
+      else if (/\.(html|js|mjs|css|json|png|wasm|bcmap|pfb|ttf|icc)$/.test(e.name) && rel !== 'sw.js') shipped.push(rel);
     }
   };
   walk('');
@@ -58,7 +58,7 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
-  assert.equal(v1, '0.5.0');
+  assert.equal(v1, '0.6.0');
 });
 
 test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
@@ -82,7 +82,7 @@ test('offline: SW precaches the app; library, a stored book and the player load 
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
   await page.goto(BASE + '#/settings'); await ready(page);
-  assert.equal(await page.textContent('#version'), '0.5.0');
+  assert.equal(await page.textContent('#version'), '0.6.0');
   await context.close();
 });
 
@@ -424,7 +424,7 @@ test('settings: storage, persisted status, version, furthest threshold saved', a
   assert.match(await page.textContent('#usage'), /no/);
   assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
   assert.equal(await page.textContent('#backend'), 'OPFS');
-  assert.equal(await page.textContent('#version'), '0.5.0');
+  assert.equal(await page.textContent('#version'), '0.6.0');
   assert.equal(await page.inputValue('#furthest'), '60');
   await page.fill('#furthest', '120');
   await page.press('#furthest', 'Enter');
@@ -1704,6 +1704,13 @@ const AUDIO_NOTES = [
   { id: 'a-77777777-0004', sourceId: 's-audio-1', type: 'note', pos: { file: 1, t: 10 }, comment: 'Dzēsta', tags: [], deleted: true, createdAt: T(4), updatedAt: T(5) },
   { id: 'a-abcdef12-0005', sourceId: 's-audio-1', type: 'note', pos: { file: 1, t: 61 }, comment: 'Otrajā failā', tags: [], createdAt: T(6), updatedAt: T(6) },
 ];
+const PDF_SRC = { id: 's-pdf-1', kind: 'pdf', title: 'Atskaite 2026', author: 'Valsts kontrole', progress: { pos: { page: 7 }, fraction: 7 / 12 } };
+const PDF_NOTES = [
+  { id: 'a-77aa0001-0001', sourceId: 's-pdf-1', type: 'note', pos: { page: 5, rects: [[0.1, 0.42, 0.7, 0.03]] }, page: '5', chapter: 'Secinājumi', quote: 'Budžets pārsniegts par 12 %', comment: 'Pārbaudīt', tags: ['darbam'], createdAt: T(3), updatedAt: T(3) },
+  { id: 'a-77aa0002-0002', sourceId: 's-pdf-1', type: 'note', pos: { page: 2 }, page: '2', chapter: 'Ievads', quote: '', comment: 'Skenēta lapa – tabula', tags: [], createdAt: T(4), updatedAt: T(4) },
+  { id: 'a-77aa0003-0003', sourceId: 's-pdf-1', type: 'highlight', pos: { page: 5, rects: [[0.1, 0.12, 0.6, 0.03]] }, page: '5', chapter: 'Secinājumi', quote: 'Kopsavilkums', comment: '', tags: [], createdAt: T(5), updatedAt: T(5) },
+  { id: 'a-77aa0004-0004', sourceId: 's-pdf-1', type: 'note', pos: { page: 9 }, page: '9', chapter: 'Secinājumi', comment: 'dzēsta', deleted: true, createdAt: T(6), updatedAt: T(6) },
+];
 const EBOOK_SRC = { id: 's-book-1', kind: 'ebook', title: 'Pride and Prejudice', author: 'Jane Austen', progress: { pos: 'epubcfi(/6/8!/4/2/1:0)', fraction: 0.985 }, furthest: { fraction: 0.985 } };
 const EBOOK_NOTES = [
   { id: 'e-c0ffee00-0001', sourceId: 's-book-1', type: 'note', pos: 'epubcfi(/6/4!/4/10,/1:0,/1:40)', quote: 'It is a truth universally acknowledged,\nthat a single man', comment: 'Slavenais sākums', tags: ['citāts'], chapter: 'Chapter 1', page: '3', createdAt: T(3), updatedAt: T(3) },
@@ -1716,7 +1723,7 @@ const NOW = '2026-12-05T19:14:37.000Z'; // 21:14 in Riga
 test('export: file names, folders, Markdown golden files (audiobook, ebook), JSON, obsidian:// URL', async () => {
   const { context, page } = await appPage(RIGA);
   await gotoApp(page);
-  const r = await page.evaluate(async ({ AUDIO_SRC, AUDIO_FILES, AUDIO_NOTES, EBOOK_SRC, EBOOK_NOTES, NOW, BASE_URL }) => {
+  const r = await page.evaluate(async ({ AUDIO_SRC, AUDIO_FILES, AUDIO_NOTES, EBOOK_SRC, EBOOK_NOTES, PDF_SRC, PDF_NOTES, NOW, BASE_URL }) => {
     const X = await import('./js/export.js');
     const now = new Date(NOW);
     return {
@@ -1729,16 +1736,21 @@ test('export: file names, folders, Markdown golden files (audiobook, ebook), JSO
       paths: ['ebook', 'audiobook', 'youtube', 'pdf'].map(kind => X.obsidianPath({ kind, title: 'T', author: 'A' })),
       audio: X.toMarkdown({ src: AUDIO_SRC, notes: AUDIO_NOTES, files: AUDIO_FILES, base: BASE_URL, now }),
       ebook: X.toMarkdown({ src: EBOOK_SRC, notes: EBOOK_NOTES, base: BASE_URL, now }),
+      pdf: X.toMarkdown({ src: PDF_SRC, notes: PDF_NOTES, base: BASE_URL, now }),
+      pdfJson: X.toJSON({ src: PDF_SRC, notes: PDF_NOTES, now }),
       json: X.toJSON({ src: EBOOK_SRC, notes: EBOOK_NOTES, now }),
       url: X.obsidianUrl({ vault: 'Max', path: X.obsidianPath(EBOOK_SRC), md: 'a & b #c\n?x=1 100%' }),
       big: X.obsidianUrl({ vault: 'Max', path: 'p.md', md: 'ā'.repeat(12000) }).length > X.OBSIDIAN_URL_WARN,
     };
-  }, { AUDIO_SRC, AUDIO_FILES, AUDIO_NOTES, EBOOK_SRC, EBOOK_NOTES, NOW, BASE_URL });
+  }, { AUDIO_SRC, AUDIO_FILES, AUDIO_NOTES, EBOOK_SRC, EBOOK_NOTES, PDF_SRC, PDF_NOTES, NOW, BASE_URL });
   assert.deepEqual(r.names, ['D. Kānemans – Domāšana ātrā lēnā.md', 'A quoted b x.md', 'Autors ar slīpsvītrām – Trīs punkti.md', 'Bez nosaukuma.md']);
   assert.deepEqual(r.paths, ['50_Lasisana/Gramatas/A – T.md', '50_Lasisana/Audiogramatas/A – T.md', '50_Lasisana/Video/A – T.md', '50_Lasisana/PDF/A – T.md']);
   golden('audiobook.md', r.audio);
   golden('ebook.md', r.ebook);
-  for (const md of [r.audio, r.ebook]) {
+  golden('pdf.md', r.pdf);
+  assert.deepEqual(r.pdfJson.annotations.map(a => a.location_label), ['lpp. 2', 'lpp. 5', 'lpp. 5']);
+  assert.equal(r.pdfJson.source.obsidian_path, '50_Lasisana/PDF/Valsts kontrole – Atskaite 2026.md');
+  for (const md of [r.audio, r.ebook, r.pdf]) {
     const ids = md.match(/\^f-[0-9a-f]+/g);
     assert.equal(new Set(ids).size, ids.length, 'block ids unique');
     assert.doesNotMatch(md, /Dzēsta|dzēsta/, 'deleted notes are not exported');
@@ -1877,7 +1889,7 @@ test('backup: export everything → wipe → import restores 100%; twice adds no
   assert.match(file.name, /^folio-rezerve-\d{4}-\d\d-\d\d\.json$/);
   const data = JSON.parse(file.text);
   assert.deepEqual(Object.keys(data), ['format', 'schemaVersion', 'appVersion', 'exportedAt', 'sources', 'annotations', 'settings']);
-  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.5.0']);
+  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.6.0']);
   assert.equal(data.sources.length, 2);
   for (const s of data.sources) assert.ok(!('coverBlob' in s) && !('fileIds' in s), 'metadata only');
   const au = data.sources.find(s => s.kind === 'audiobook');
@@ -2422,6 +2434,268 @@ test('errors in Latvian: import fails (storage full) → card, nothing half-save
   assert.match(await page.textContent('#usage'), /96 %/);
   await noToast(page);
   await page.screenshot({ path: path.join(fixtures.DIR, 'settings-storage-full.png') });
+  await context.close();
+});
+
+// ---------------------------------------------------------------- 0.6.0: PDF (phase 6b)
+/** the page document on screen (PDF: one iframe per page), once pdf.js has drawn it */
+async function pdfFrame(page, n) {
+  for (let i = 0; i < 150; i++) {
+    for (const f of page.frames()) {
+      if (f === page.mainFrame() || f.isDetached()) continue;
+      try { if (await f.evaluate(() => !!document.getElementById('folio-hl') && document.body.dataset.text != null)) {
+        if (n == null || await page.evaluate(n => window.folioEpub?.location?.page === String(n), n)) return f;
+      } } catch {}
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error('PDF page not rendered' + (n ? ' (page ' + n + ')' : ''));
+}
+const pdfPage = page => page.evaluate(() => window.folioEpub?.location?.page);
+const waitPdfPage = (page, n) => page.waitForFunction(n => window.folioEpub?.location?.page === String(n), n, { timeout: 8000 });
+async function openPdf(file, extra = {}) {
+  const { context, page } = await appPage(extra);
+  const csp = []; // the page's strict CSP must hold: pdf.js, its worker and fonts come from 'self'
+  page.on('console', m => { if (/Content Security Policy|Refused to/.test(m.text())) csp.push(m.text()); });
+  page.on('pageerror', e => csp.push('pageerror ' + e.message));
+  await gotoApp(page);
+  await addFiles(page, [file], 1);
+  const id = await page.getAttribute('.tile', 'data-id');
+  await page.click('.tile'); await ready(page);
+  await pdfFrame(page);
+  return { context, page, id, csp };
+}
+/** select the text layer line that starts with `start` (as a finger would), in the page's iframe */
+const selectPdfLine = (frame, start) => frame.evaluate(start => {
+  const span = [...document.querySelectorAll('.textLayer span')].find(s => s.textContent.startsWith(start));
+  const r = document.createRange(); r.selectNodeContents(span);
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+  const b = span.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+}, start);
+
+test('PDF: import (title, author, cover from the file), open, tap/swipe/keys turn pages, Saturs from the outline, jump to page, zoom, place remembered', async () => {
+  const { context, page, id, csp } = await openPdf(fx.pdf);
+  await page.goto(BASE + '#/library'); await ready(page);
+  const [t] = await tiles(page);
+  assert.deepEqual([t.label, t.kind, t.img, t.meta.trim()], ['Teksta PDF, Testa Autors', 'pdf', true, 'PDF · 8%']);
+  await page.click('[data-filter="book"]');
+  assert.equal((await tiles(page)).length, 1, 'PDFs are under Grāmatas');
+  await page.click('.tile'); await ready(page);
+  let f = await pdfFrame(page, 1);
+  assert.match(await f.evaluate(() => document.querySelector('.textLayer').textContent), /marker1/);
+  assert.equal(await page.textContent('#status'), 'Ievads · lpp. 1 no 12');
+  assert.equal(await page.textContent('#status-pct'), '8%');
+  // the page fits the screen (fit-page), centred, with the app colour around it
+  const fit = await page.evaluate(() => { const v = document.querySelector('#viewer').getBoundingClientRect(); return { vw: v.width, vh: v.height }; });
+  const fr = await f.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+  assert.ok(fr.w <= fit.vw + 1 && fr.h <= fit.vh + 1 && (Math.abs(fr.w - fit.vw) < 2 || Math.abs(fr.h - fit.vh) < 2), JSON.stringify({ fr, fit }));
+  // tap right / left edge, keys, swipe
+  await page.mouse.click(fit.vw - 15, 400);
+  await waitPdfPage(page, 2);
+  await page.keyboard.press('ArrowRight'); await waitPdfPage(page, 3);
+  await page.keyboard.press('PageDown'); await waitPdfPage(page, 4);
+  const cdp = await context.newCDPSession(page);
+  await swipe(page, cdp, 320, 80, 420); await waitPdfPage(page, 5);
+  await swipe(page, cdp, 80, 320, 420); await waitPdfPage(page, 4);
+  await page.mouse.click(15, 400); await waitPdfPage(page, 3);
+  f = await pdfFrame(page, 3);
+  assert.match(await f.evaluate(() => document.querySelector('.textLayer').textContent), /marker3/);
+  // Saturs = the PDF outline; Pāriet uz lapu
+  await showBar(page); await page.click('#toc-btn'); await page.waitForSelector('#toc-sheet.open');
+  assert.deepEqual(await page.$$eval('#toc-list li', ls => ls.map(l => [l.textContent.trim(), l.classList.contains('current')])), [['Ievads', true], ['Otra dala', false], ['Beigas', false]]);
+  assert.ok(await page.isVisible('#goto-page'));
+  assert.equal(await page.textContent('#page-of'), 'no 12');
+  assert.equal(await page.inputValue('#page-input'), '3');
+  await page.click('#toc-list li:nth-child(3)');
+  await waitPdfPage(page, 10);
+  assert.equal(await page.textContent('#status'), 'Beigas · lpp. 10 no 12');
+  await showBar(page); await page.click('#toc-btn'); await page.waitForSelector('#toc-sheet.open');
+  await page.fill('#page-input', '7'); await page.click('#page-go');
+  await waitPdfPage(page, 7);
+  await showBar(page); await page.click('#toc-btn'); await page.waitForSelector('#toc-sheet.open');
+  await page.fill('#page-input', '13'); await page.click('#page-go');
+  await page.waitForSelector('.toast:not([hidden])');
+  assert.equal(await page.textContent('.toast'), 'Lapa 13 nav atrasta');
+  await page.keyboard.press('Escape'); await noToast(page);
+  // Aa = zoom only (no font/theme/spacing for a PDF)
+  await openAa(page);
+  assert.equal(await page.textContent('#aa-title'), 'Skats');
+  assert.ok(await page.isHidden('#theme-row') && await page.isHidden('#font-range') && await page.isVisible('#zoom-row'));
+  assert.equal(await page.getAttribute('[data-zoom="fit-page"]', 'aria-pressed'), 'true');
+  await page.click('[data-zoom="fit-width"]');
+  await page.keyboard.press('Escape');
+  f = await pdfFrame(page, 7);
+  await page.waitForTimeout(400);
+  const wide = await f.evaluate(() => innerWidth);
+  assert.ok(Math.abs(wide - fit.vw) < 2, `fit-width: page ${wide} = screen ${fit.vw}`);
+  assert.equal((await page.evaluate(id => import('./js/db.js').then(m => m.sources.get(id)), id)).reader.zoom, 'fit-width');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'pdf-reader.png') });
+  // the place is remembered (page + fraction)
+  await page.waitForTimeout(500);
+  const src = await page.evaluate(id => import('./js/db.js').then(m => m.sources.get(id)), id);
+  assert.deepEqual(src.progress.pos, { page: 7 });
+  assert.ok(Math.abs(src.progress.fraction - 7 / 12) < 1e-9);
+  await page.goto(BASE + '#/library'); await ready(page);
+  assert.match((await tiles(page))[0].meta, /PDF · 58%/);
+  await page.click('.tile'); await ready(page);
+  await waitPdfPage(page, 7);
+  assert.deepEqual(csp, []);
+  await context.close();
+});
+
+test('PDF: select text → Izcelt / Piezīme with the quote, highlight drawn and tappable; page note; scanned PDF has page notes only; notes screen, ?page= link, export', async () => {
+  const { context, page, id } = await openPdf(fx.pdf);
+  let f = await pdfFrame(page, 1);
+  await page.evaluate(() => window.folioEpub.setChrome(false));
+  // highlight
+  let at = await selectPdfLine(f, 'It is a truth');
+  await page.waitForSelector('#sel-pill.show');
+  await page.click('#sel-hl');
+  await page.waitForFunction(() => window.folioEpub.notes.length === 1);
+  let n = await page.evaluate(() => window.folioEpub.notes[0]);
+  assert.equal(n.quote, 'It is a truth universally acknowledged, that a single man in');
+  assert.equal(n.page, '1'); assert.equal(n.pos.page, 1);
+  assert.ok(n.pos.rects.length >= 1 && n.pos.rects.every(r => r.every(v => v >= 0 && v <= 1)), JSON.stringify(n.pos));
+  const mark = await f.evaluate(() => { const i = document.querySelector('#folio-hl i'); const b = i?.getBoundingClientRect(); return b && { x: b.left + b.width / 2, y: b.top + b.height / 2, w: b.width }; });
+  assert.ok(mark && Math.abs(mark.x - at.x) < 3 && Math.abs(mark.y - at.y) < 3, `highlight over the line: ${JSON.stringify({ mark, at })}`);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'pdf-highlight.png') });
+  // tap the highlight → its note
+  const box = await (await f.frameElement()).boundingBox();
+  await page.mouse.click(box.x + at.x, box.y + at.y);
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#bn-quote'), 'It is a truth universally acknowledged, that a single man in');
+  await page.fill('#bn-text', 'Slavenais sākums');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => window.folioEpub.notes[0].comment === 'Slavenais sākums');
+  // Piezīme with a quote on page 2
+  await page.keyboard.press('ArrowRight'); await waitPdfPage(page, 2);
+  f = await pdfFrame(page, 2);
+  await selectPdfLine(f, 'possession of');
+  await page.waitForSelector('#sel-pill.show');
+  await page.click('#sel-note');
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#bn-quote'), 'possession of a good fortune, must be in want of a wife.');
+  await page.fill('#bn-text', 'Otrā lapa');
+  await page.click('#book-note-sheet .chip:has-text("#ideja")');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => window.folioEpub.notes.length === 2);
+  assert.ok(await f.evaluate(() => document.querySelectorAll('#folio-hl i').length >= 1));
+  // page note (bar button) on page 3
+  await page.keyboard.press('ArrowRight'); await waitPdfPage(page, 3);
+  await showBar(page);
+  await page.click('#page-note-btn');
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#book-note-sheet h3'), 'Piezīme lapai');
+  assert.equal(await page.textContent('#bn-where'), 'Ievads · lpp. 3');
+  await page.fill('#bn-text', 'Visa lapa');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => window.folioEpub.notes.length === 3);
+  // a highlight comes back after reopening
+  await page.goto(BASE + '#/book/' + id + '?page=1'); await ready(page);
+  f = await pdfFrame(page, 1);
+  await f.waitForFunction(() => document.querySelectorAll('#folio-hl i').length >= 1);
+  // notes screen: place order, lpp. labels, links with ?page=
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  assert.deepEqual(await page.$$eval('.note-loc', ls => ls.map(l => l.textContent)), ['lpp. 1', 'lpp. 2', 'lpp. 3']);
+  assert.deepEqual(await page.$$eval('.note-card', cs => cs.map(c => c.getAttribute('href').replace(/^.*\?/, ''))), ['page=1', 'page=2', 'page=3']);
+  assert.equal(await page.textContent('#export-path'), '→ 50_Lasisana/PDF/Testa Autors – Teksta PDF.md');
+  await stubShare(page);
+  await page.click('#export-btn');
+  const md = await shared(page);
+  assert.match(md.text, /^kind: pdf$/m);
+  assert.match(md.text, /^## Ievads$/m);
+  assert.match(md.text, new RegExp(`### \\[lpp\\. 2\\]\\(${BASE.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}#/book/${id}\\?page=2\\)\\n> possession of a good fortune, must be in want of a wife\\.\\n\\nOtrā lapa\\n#ideja \\^f-[0-9a-f]{4,}`));
+  fs.writeFileSync(path.join(fixtures.DIR, 'shared-pdf.md'), md.text);
+  assert.match(md.text, /### \[lpp\. 3\]\(.*\?page=3\)\n\nVisa lapa\n\^f-/, "a page note has no quote line");
+  fs.writeFileSync(path.join(fixtures.DIR, 'shared-pdf.md'), md.text);
+  // the card (and the exported link) opens the reader at that page
+  await page.click('.note-card >> nth=2');
+  await ready(page);
+  await waitPdfPage(page, 3);
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'pdf-notes.png') });
+  // deep link
+  await page.goto(BASE + '#/book/' + id + '?page=11'); await ready(page);
+  await waitPdfPage(page, 11);
+  assert.equal(await page.textContent('#status'), 'Beigas · lpp. 11 no 12');
+  // scanned PDF: no text layer, page notes only
+  await page.goto(BASE + '#/library'); await ready(page);
+  await addFiles(page, [fx.scanPdf], 2);
+  const scan = (await tiles(page)).find(t => t.label.startsWith('skenets'));
+  assert.ok(scan, 'title from the file name: ' + JSON.stringify(await tiles(page)));
+  await page.click(`.tile[data-id="${scan.id}"]`); await ready(page);
+  f = await pdfFrame(page, 1);
+  assert.equal(await f.evaluate(() => document.body.dataset.text), '0');
+  assert.equal(await f.evaluate(() => document.querySelectorAll('.textLayer span').length), 0);
+  assert.equal(await page.textContent('#status'), 'lpp. 1 no 4');
+  assert.equal(await page.evaluate(() => window.folioEpub.engine.pageHasText(1)), false);
+  await page.keyboard.press('n');
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#bn-where'), 'lpp. 1');
+  await page.fill('#bn-text', 'Skenēta lapa');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => window.folioEpub.notes.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.folioEpub.notes[0].pos), { page: 1 });
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'pdf-scan.png') });
+  // library search finds PDF notes and jumps to the page
+  await page.goto(BASE + '#/library'); await ready(page);
+  await page.fill('#search', 'otra lapa');
+  await page.waitForSelector('.note-hit');
+  assert.match(await page.textContent('.note-hit .nh-src'), /Teksta PDF · lpp\. 2/);
+  await page.click('.note-hit'); await ready(page);
+  await waitPdfPage(page, 2);
+  assert.deepEqual(await a11yAudit(page), []);
+  await context.close();
+});
+
+test('PDF: backup keeps PDF sources and notes (re-adding the file relinks them); opens offline; a 30 MB PDF is read in small parts', async () => {
+  const { context, page, id } = await openPdf(fx.pdf);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.keyboard.press('n'); await page.waitForSelector('#book-note-sheet.open');
+  await page.fill('#bn-text', 'Rezervē'); await page.click('#bn-save');
+  await page.waitForFunction(() => window.folioEpub.notes.length === 1);
+  await page.waitForTimeout(500);
+  const data = await page.evaluate(async () => (await import('./js/backup.js')).makeBackup());
+  const s = data.sources.find(x => x.kind === 'pdf');
+  assert.deepEqual([s.title, s.author, s.progress.pos], ['Teksta PDF', 'Testa Autors', { page: 1 }]);
+  assert.deepEqual(data.annotations.map(a => [a.comment, a.pos]), [['Rezervē', { page: 1 }]]);
+  await page.goto(BASE + '#/library'); await ready(page);
+  await clearDB(page);
+  await page.goto(BASE + '#/settings'); await ready(page);
+  const r = await importBackupFile(page, data);
+  assert.deepEqual([r.sourcesAdded, r.notesAdded, r.missing], [1, 1, ['Teksta PDF']]);
+  await page.goto(BASE + '#/library'); await ready(page);
+  await addFiles(page, [fx.pdf], 1);
+  const back = await page.evaluate(async () => { const { sources, annotations } = await import('./js/db.js'); const s = (await sources.all())[0]; return [(await annotations.bySource(s.id)).map(n => n.comment), s.kind]; });
+  assert.deepEqual(back, [['Rezervē'], 'pdf']);
+  // offline: pdf.js, its worker and the standard fonts come from the SW cache
+  await page.reload(); await ready(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
+  await context.setOffline(true);
+  await page.goto(BASE + '#/library'); await ready(page);
+  await page.click('.tile'); await ready(page);
+  const f = await pdfFrame(page, 1);
+  assert.match(await f.evaluate(() => document.querySelector('.textLayer').textContent), /marker1/);
+  assert.ok(await f.evaluate(() => document.querySelector('#canvas canvas').width > 0));
+  await context.setOffline(false);
+  // a big PDF: opening reads only the parts pdf.js asks for
+  await page.goto(BASE + '#/library'); await ready(page);
+  await addFiles(page, [fx.bigPdf], 2);
+  const big = (await tiles(page)).find(t => t.label.startsWith('Liels'));
+  await page.evaluate(() => {
+    window.__read = 0;
+    const slice = Blob.prototype.slice;
+    Blob.prototype.slice = function (a = 0, b = this.size, ...rest) { window.__read += Math.max(0, Math.min(b, this.size) - a); return slice.call(this, a, b, ...rest); };
+  });
+  await page.click(`.tile[data-id="${big.id}"]`); await ready(page);
+  const fb = await pdfFrame(page, 1);
+  assert.match(await fb.evaluate(() => document.querySelector('.textLayer').textContent), /Big file, page 1/);
+  const read = await page.evaluate(() => window.__read);
+  assert.ok(read < 2 * 1024 * 1024, `read ${read} bytes of a 30 MB file`);
   await context.close();
 });
 
