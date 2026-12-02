@@ -1,6 +1,6 @@
-# Folio · fāze 0 (riska prototips)
+# Folio · fāze 1
 
-Izmetamas kvalitātes, bet strādājošs prototips, lai iPhone tālrunī (iOS, instalēts uz sākuma ekrāna caur Safari) pārbaudītu riskus R1–R5. Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu.
+Personīga lasīšanas un klausīšanās lietotne iPhone tālrunim (PWA, instalē caur Safari → “Pievienot sākuma ekrānam”). Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu, darbojas bezsaistē.
 
 ## Palaišana lokāli
 
@@ -9,27 +9,42 @@ python3 -m http.server 8080      # vai: node tests/serve.js 8080
 # atver http://localhost:8080/
 ```
 
-Service worker darbojas tikai uz `localhost` vai HTTPS. Uz iPhone vajag HTTPS (piem. GitHub Pages: `https://<lietotājs>.github.io/folio/`) – visi ceļi ir relatīvi.
+Service worker darbojas tikai uz `localhost` vai HTTPS (piem. GitHub Pages) – visi ceļi ir relatīvi.
 
-Testi (Chromium, Playwright): `node tests/run.js` (vai `node tests/run.js epub` – tikai atbilstošie). Testa faili (MP3, EPUB) tiek ģenerēti `tests/.fixtures/`. Tests ar īstu grāmatu izmanto `FOLIO_REAL_EPUB=/ceļš/uz/grāmatu.epub` un tiek izlaists, ja faila nav (grāmatu nekad nepievieno repozitorijam).
+Testi (Chromium, Playwright, iPhone 15 emulācija): `node tests/run.js` (vai `node tests/run.js library` – tikai atbilstošie). Testa faili tiek ģenerēti `tests/.fixtures/` (vajag `ffmpeg`). Tests ar īstu grāmatu izmanto `FOLIO_REAL_EPUB=/ceļš/uz/grāmatu.epub` un tiek izlaists, ja faila nav (grāmatu nekad nepievieno repozitorijam). Krātuves aizmuguri var piespiest ar `?backend=opfs-writable|opfs-worker|idb`.
 
-Krātuves aizmuguri testēšanai var piespiest ar `?backend=opfs-writable|opfs-worker|idb` (piem. `test-audio.html?backend=idb`).
+Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārbauda, ka sakrīt) un pievieno jaunus failus `FILES` sarakstā `sw.js` (tests pārbauda, ka nekas nav aizmirsts). Atvērtā lietotne parāda “Pieejama jauna versija” → “Pārlādēt”.
 
-Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārbauda, ka sakrīt), un pievieno jaunus failus `FILES` sarakstā `sw.js`.
+## Uzbūve
 
-## Lapas
+- `index.html` + `js/app.js` – viena lapa ar maršrutiem: `#/library`, `#/book/<id>`, `#/audio/<id>`, `#/notes/<id>`, `#/settings` (piezīmes saitē var būt `?at=<cfi>` vai `?at=<fails>:<sek>`).
+- `js/db.js` – IndexedDB `folio-app` (shēma 1): `sources`, `files`, `annotations`, `settings` (+ `blobs` – rezerves vieta failu baitiem). Lauku apraksts faila sākumā.
+- `js/store.js` – failu baiti OPFS (vai IndexedDB), rakstīti 4 MB gabalos.
+- `js/import.js` – “+”: katrs EPUB → grāmata (nosaukums, autors, vāks no grāmatas); visi kopā izvēlētie audio faili → viena audiogrāmata (kārtoti pēc nosaukuma; nosaukums/autors/vāks no ID3 vai MP4 birkām, citādi no failu nosaukumiem un krāsains vāks).
+- `js/audio-engine.js` – viens `<audio>` visai lietotnei (atskaņošana turpinās, pārejot starp ekrāniem), Media Session, pozīcijas saglabāšana.
+- `js/screens/` – bibliotēka, lasītājs (0.0.4 lasītājs: Saturs, pāriet uz lapu, nolaižamā josla), atskaņotājs, piezīmes, iestatījumi, mini atskaņotājs.
+- `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi; nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
 
-- `index.html` – saites uz testiem, build versija, SW statuss.
-- `test-audio.html` – R1, R3: audio glabāšana OPFS, atskaņošana, Media Session, piezīmes, notikumu žurnāls.
-- `test-epub.html` – R2: lasītājs ar **foliate-js** (epub.js ir izņemts 0.0.4). Iezīmēšana → piezīme ar CFI. Galvenē redzama versija. Poga “🖼” slēpj Internet Archive lapu skenējumus (`alt="Picture #N"`, lapas formas attēli).
-  - **Saturs** – apakšējā lapa ar ligzdotu satura rādītāju (pašreizējā nodaļa iekrāsota, pieskāriens pārlec). “Pāriet uz lapu” izmanto grāmatas drukas lappušu sarakstu (`page-list`); statusā “lpp. 42 no 300” (vai “lpp. 42–43”, ja ekrānā ir lappuses robeža). Ja grāmatai lappušu saraksta nav – slīdnis “Pāriet uz vietu” (%).
-  - **Augšējā josla** pārklāj grāmatu (lapas netiek pārkārtotas) un darbojas kā nolaižams atvilktnis: sākumā redzama, pēc pirmās lapas pāršķiršanas paslēpjas. Paslēptai joslai augšā redzams rokturis (pelēka svītriņa, ~44 px augsta pieskāriena zona): pavelc uz leju (vai pieskaries tam), lai atvērtu; atvērtu joslu pavelc uz augšu (vai pieskaries rokturim zem tās), lai aizvērtu. Vertikāla vilkšana citur virs grāmatas neko nedara, pieskāriens vidū arī ne. Stāvoklis netiek atcerēts.
-- `test-share.html` – R4, R5: Markdown eksports un `#open=…&at=…` saites.
-- `test-info.html` – ierīces atbalsts (OPFS, createWritable, persist, Media Session, SW).
+Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc sistēmas iestatījuma.
 
-## iPhone pārbaudes saraksts
+## Lietošana
 
-Pirms sākuma: Safari → atver lapu → Kopīgot → “Pievienot sākuma ekrānam”. Visus testus dari **instalētajā lietotnē**, ja nav norādīts citādi. Pēc katra testa atver “Audio” → “Kopēt žurnālu” / “Ierīce” → “Kopēt” un saglabā rezultātu.
+- **Pievienot**: “+” bibliotēkā. Pirmajā reizē lietotne lūdz pastāvīgu krātuvi.
+- **Dzēst**: ilgi turi vāku (datorā – labā poga) → “Dzēst”. Piezīmes paliek, ja vien neatzīmē “Dzēst arī piezīmes”.
+- **Meklēt/filtrēt**: meklē nosaukumos un autoros (bez garumzīmēm un reģistra); Visi/Grāmatas/Audio/Video.
+
+## Fāze 1 – pārbaude iPhone
+
+- [ ] Instalē (Safari → Kopīgot → “Pievienot sākuma ekrānam”), atver no sākuma ekrāna.
+- [ ] “+” → izvēlies EPUB: vai parādās vāks, nosaukums, autors? Pievieno 3 MP3 vienā reizē: vai tā ir viena audiogrāmata pareizā secībā? (Ja .m4b ir pelēks failu izvēlē – pieraksti.)
+- [ ] Atver grāmatu un audiogrāmatu, palasi/paklausies, atgriezies: vai “Turpināt” un procenti pareizi? Mini atskaņotājs bibliotēkā?
+- [ ] Aizver lietotni pilnībā, atver vēlreiz: vai viss saglabājies (faili, pozīcijas, piezīmes)?
+- [ ] Lidmašīnas režīmā: vai lietotne atveras, grāmata atveras, audio skan?
+- [ ] Iestatījumi: “Pastāvīga krātuve” – Jā/Nē? Tumšais režīms (sistēmas iestatījums) izskatās labi?
+
+## iPhone pārbaudes saraksts (fāze 0, `lab/`)
+
+Fāzes 0 testi ir `lab/` (iestatījumos “Laboratorija”). Pirms sākuma: Safari → atver lapu → Kopīgot → “Pievienot sākuma ekrānam”. Visus testus dari **instalētajā lietotnē**, ja nav norādīts citādi. Pēc katra testa atver “Audio” → “Kopēt žurnālu” / “Ierīce” → “Kopēt” un saglabā rezultātu.
 
 **R1 – fona atskaņošana**
 - [ ] Pievieno 3 failus (.mp3/.m4a/.m4b). Atskaņo, bloķē ekrānu, klausies 30 min. Atbloķē: vai skan? Žurnālā – vai ir `stalled`/`error`/`pause`, ko neizraisīji?

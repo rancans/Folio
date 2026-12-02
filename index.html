@@ -2,6 +2,9 @@
 <html lang="lv">
 <head>
 <meta charset="utf-8">
+<!-- One page app. The EPUB reader renders books in blob: iframes, which inherit this policy:
+     scripts inside books cannot run (the iframes need allow-scripts for event listeners in WebKit). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' blob: data: 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; frame-src 'self' blob: data:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -9,41 +12,20 @@
 <meta name="apple-mobile-web-app-title" content="Folio">
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/app.css">
-<title>Folio – fāze 0</title>
+<title>Folio</title>
 </head>
 <body>
-<header class="bar"><h1>Folio · fāze 0</h1></header>
-<main>
-  <h2>Testi</h2>
-  <ul class="list">
-    <li><a href="test-audio.html">🎧 Audio (R1, R3)</a></li>
-    <li><a href="test-epub.html">📖 EPUB (R2)</a></li>
-    <li><a href="test-share.html">📤 Eksports un saites (R4, R5)</a></li>
-    <li><a href="test-info.html">ℹ️ Ierīces informācija</a></li>
-  </ul>
-  <h2>Versija</h2>
-  <div class="card">
-    <div>Build: <b id="version" data-version>?</b></div>
-    <div class="muted" id="sw-status">Service worker: …</div>
-    <div class="muted" id="mode"></div>
-  </div>
-</main>
-<script type="module">
-  import { initPage, $, isStandalone } from './js/ui.js';
-  initPage();
-  $('#mode').textContent = 'Režīms: ' + (isStandalone() ? 'instalēta lietotne (standalone)' : 'pārlūks');
-  async function sw() {
-    if (!('serviceWorker' in navigator)) { $('#sw-status').textContent = 'Service worker: nav atbalstīts'; return; }
-    const reg = await navigator.serviceWorker.ready;
-    const keys = await caches.keys();
-    $('#sw-status').textContent = `Service worker: ${reg.active ? 'aktīvs' : 'nav aktīvs'}, kešatmiņa: ${keys.join(', ') || '—'}`;
-    document.body.dataset.swReady = '1';
-  }
-  sw();
-</script>
+<div id="view"></div>
+<div id="mini-player" class="mini-player" hidden></div>
+<div id="update" class="update-banner" role="status" hidden>
+  <span>Pieejama jauna versija</span>
+  <button type="button" id="update-reload">Pārlādēt</button>
+</div>
+<script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -7,8 +7,8 @@
 import * as store from './store.js';
 import { kv, notes as notesDB } from './db.js';
 import { $, esc, toast, openSheet, initPage } from './ui.js';
-import { attachGestures } from './gestures.js';
-import * as foliate from './epub-foliate.js';
+import { attachGestures } from '../../js/gestures.js';
+import * as foliate from '../../js/epub-foliate.js';
 
 initPage();
 

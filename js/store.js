@@ -3,11 +3,11 @@
 //   - write via FileSystemFileHandle.createWritable() when available
 //   - else via a Worker using createSyncAccessHandle() with chunked writes
 // Fallback: IndexedDB Blob.
-// Metadata (name, type, size, backend) is kept in IndexedDB kv under "file:<id>".
-import { kv, blobs } from './db.js';
+// Only bytes live here; metadata (name, mime, size, backend, source) is the `files` store in db.js.
+import { blobs } from './db.js';
 
 export const CHUNK = 4 * 1024 * 1024; // 4 MB slices – never read the whole file into memory
-const DIR = 'files';
+const DIR = 'library'; // OPFS folder (the phase-0 lab uses 'files')
 
 let backendPromise = null;
 
@@ -109,8 +109,8 @@ async function writeWritable(name, file, onProgress) {
 }
 
 /**
- * Store a File/Blob under id. onProgress(written, total).
- * Returns metadata {id, name, type, size, backend, added}.
+ * Store a File/Blob under id, in CHUNK slices. onProgress(written, total).
+ * Returns {backend, size}; keep `backend` with the file record to read it back.
  */
 export async function put(id, file, onProgress) {
   const be = await backend();
@@ -119,22 +119,12 @@ export async function put(id, file, onProgress) {
   if (be === 'opfs-writable') await writeWritable(name, file, onProgress);
   else if (be === 'opfs-worker') await workerCall({ op: 'write', name, dir: DIR, file, chunk: CHUNK }, onProgress);
   else { await blobs.set(id, file); onProgress?.(file.size, file.size); }
-  const meta = {
-    id, name: file.name || id, type: file.type || '', size: file.size,
-    backend: be, added: new Date().toISOString(),
-  };
-  await kv.set('file:' + id, meta);
-  return meta;
-}
-
-export async function meta(id) {
-  return kv.get('file:' + id);
+  return { backend: be, size: file.size };
 }
 
 /** Returns a File (OPFS) or Blob (IndexedDB). Throws if missing. */
-export async function getFile(id) {
-  const m = await meta(id);
-  const be = m?.backend ?? await backend();
+export async function getFile(id, be) {
+  be ??= await backend();
   if (be === 'idb') {
     const b = await blobs.get(id);
     if (!b) throw new Error('Nav atrasts: ' + id);
@@ -145,25 +135,14 @@ export async function getFile(id) {
   return fh.getFile();
 }
 
-export async function remove(id) {
-  const m = await meta(id);
-  const be = m?.backend ?? await backend();
+export async function remove(id, be) {
+  be ??= await backend();
   if (be === 'idb') await blobs.del(id);
   else {
     try { const d = await dir(); await d.removeEntry(safeName(id)); } catch (e) { if (e.name !== 'NotFoundError') throw e; }
   }
-  await kv.del('file:' + id);
 }
 export { remove as delete };
-
-/** List stored file metadata, optionally filtered by id prefix. */
-export async function list(prefix = '') {
-  const keys = (await kv.keys()).filter(k => typeof k === 'string' && k.startsWith('file:' + prefix));
-  const out = [];
-  for (const k of keys) { const m = await kv.get(k); if (m) out.push(m); }
-  out.sort((a, b) => a.added.localeCompare(b.added));
-  return out;
-}
 
 export async function estimate() {
   if (!navigator.storage?.estimate) return null;

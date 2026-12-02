@@ -1,70 +1,183 @@
-// Minimal IndexedDB wrapper. One database "folio" with stores:
-//   kv     – key/value (positions, settings, file metadata)   out-of-line keys
-//   notes  – notes (audio + epub)                              autoIncrement id
-//   log    – event log                                         autoIncrement id
-//   blobs  – IndexedDB fallback file storage                  out-of-line keys
-const DB_NAME = 'folio';
-const DB_VERSION = 1;
-let dbp = null;
+// Folio data layer (phase 1). One IndexedDB database "folio-app" (the phase-0 lab keeps its own "folio" DB).
+//
+// stores (schemaVersion 1):
+//   sources      {id, kind: 'ebook'|'pdf'|'audiobook'|'youtube', title, author, coverBlob?, fileIds[], durationSec?,
+//                 chapters[], progress: {pos, fraction, label?, updatedAt}|null, furthest: {pos, fraction, updatedAt}|null,
+//                 addedAt, lastOpenedAt, obsidianPath?, removedAt?}
+//                 pos is kind specific: ebook → CFI string; audiobook → {file: index, t: seconds}
+//                 removedAt: the source was deleted but its notes were kept (tombstone, hidden in the library)
+//   files        {id, sourceId, order, name, mime, size, durationSec?, backend: 'opfs-writable'|'opfs-worker'|'idb'}
+//                 the bytes live in store.js (OPFS file named by id, or the `blobs` store below)
+//   annotations  {id, sourceId, type: 'note'|'highlight'|'bookmark', pos, quote?, comment, tags[], chapter?,
+//                 createdAt, updatedAt, deleted?}
+//   settings     {key, value}
+//   blobs        IndexedDB fallback for file bytes (out-of-line key = file id)
+// Times are ISO strings.
+export const DB_NAME = 'folio-app';
+export const SCHEMA_VERSION = 1;
 
+let dbp = null;
 export function openDB() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    const req = indexedDB.open(DB_NAME, SCHEMA_VERSION);
+    req.onupgradeneeded = e => {
       const db = req.result;
-      if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
-      if (!db.objectStoreNames.contains('notes')) db.createObjectStore('notes', { keyPath: 'id', autoIncrement: true });
-      if (!db.objectStoreNames.contains('log')) db.createObjectStore('log', { keyPath: 'id', autoIncrement: true });
-      if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+      if (e.oldVersion < 1) {
+        const s = db.createObjectStore('sources', { keyPath: 'id' });
+        s.createIndex('kind', 'kind');
+        s.createIndex('lastOpenedAt', 'lastOpenedAt');
+        const f = db.createObjectStore('files', { keyPath: 'id' });
+        f.createIndex('sourceId', 'sourceId');
+        const a = db.createObjectStore('annotations', { keyPath: 'id' });
+        a.createIndex('sourceId', 'sourceId');
+        db.createObjectStore('settings', { keyPath: 'key' });
+        db.createObjectStore('blobs');
+      }
+      // future migrations: if (e.oldVersion < 2) { … }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => { db.close(); dbp = null; }; // a newer app version in another tab upgrades
+      resolve(db);
+    };
+    req.onerror = () => { dbp = null; reject(req.error); };
+    req.onblocked = () => console.warn('folio-app DB upgrade blocked by another tab');
   });
   return dbp;
 }
 
-function wrap(req) {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
+const wrap = req => new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
 
-async function tx(store, mode, fn) {
+/** Run fn(stores) in one transaction over `names`; resolves with fn's (awaited) value after commit. */
+export async function tx(names, mode, fn) {
   const db = await openDB();
-  const t = db.transaction(store, mode);
-  const result = fn(t.objectStore(store));
-  const value = await (result instanceof IDBRequest ? wrap(result) : result);
-  await new Promise((resolve, reject) => {
-    t.oncomplete = resolve; t.onerror = () => reject(t.error); t.onabort = () => reject(t.error);
-  });
+  const t = db.transaction(names, mode);
+  const stores = Object.fromEntries([].concat(names).map(n => [n, t.objectStore(n)]));
+  const done = new Promise((resolve, reject) => { t.oncomplete = resolve; t.onerror = () => reject(t.error); t.onabort = () => reject(t.error || new Error('aborted')); });
+  let value = fn(stores);
+  if (value instanceof IDBRequest) value = wrap(value);
+  value = await value;
+  await done;
   return value;
 }
 
-export const kv = {
-  get: key => tx('kv', 'readonly', s => s.get(key)),
-  set: (key, value) => tx('kv', 'readwrite', s => s.put(value, key)),
-  del: key => tx('kv', 'readwrite', s => s.delete(key)),
-  keys: () => tx('kv', 'readonly', s => s.getAllKeys()),
+const now = () => new Date().toISOString();
+export const newId = (prefix = '') => prefix + (crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+
+// ---------- sources ----------
+export const KINDS = ['ebook', 'pdf', 'audiobook', 'youtube'];
+
+export const sources = {
+  get: id => tx('sources', 'readonly', s => s.sources.get(id)),
+  /** all sources, without tombstones unless {removed: true} */
+  async all({ removed = false } = {}) {
+    const all = await tx('sources', 'readonly', s => s.sources.getAll());
+    return removed ? all : all.filter(x => !x.removedAt);
+  },
+  async add(data) {
+    if (!KINDS.includes(data.kind)) throw new Error('bad kind ' + data.kind);
+    const src = {
+      id: data.id ?? newId('s-'), kind: data.kind, title: data.title || 'Bez nosaukuma', author: data.author || '',
+      coverBlob: data.coverBlob ?? null, fileIds: data.fileIds ?? [], durationSec: data.durationSec ?? null,
+      chapters: data.chapters ?? [], progress: null, furthest: null,
+      addedAt: data.addedAt ?? now(), lastOpenedAt: data.lastOpenedAt ?? null, obsidianPath: data.obsidianPath ?? null,
+    };
+    await tx('sources', 'readwrite', s => s.sources.add(src));
+    return src;
+  },
+  put: src => tx('sources', 'readwrite', s => s.sources.put(src)),
+  /** read-modify-write in one transaction; fn may mutate and/or return the new record */
+  update: (id, fn) => tx('sources', 'readwrite', async s => {
+    const cur = await wrap(s.sources.get(id));
+    if (!cur) return null;
+    const next = fn(cur) ?? cur;
+    s.sources.put(next);
+    return next;
+  }),
+  touch: id => sources.update(id, s => { s.lastOpenedAt = now(); }),
+  /** progress = {pos, fraction, label?}; furthest follows the largest fraction seen */
+  setProgress: (id, p) => sources.update(id, s => {
+    const at = now();
+    s.progress = { ...p, updatedAt: at };
+    if (p.fraction != null && (!s.furthest || p.fraction > (s.furthest.fraction ?? -1))) s.furthest = { pos: p.pos, fraction: p.fraction, updatedAt: at };
+  }),
+  /** last opened source that is not removed */
+  async lastOpened() {
+    const all = (await sources.all()).filter(s => s.lastOpenedAt);
+    all.sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
+    return all[0] ?? null;
+  },
 };
 
-export const notes = {
-  add: note => tx('notes', 'readwrite', s => s.add({ created: new Date().toISOString(), ...note })),
-  put: note => tx('notes', 'readwrite', s => s.put(note)),
-  del: id => tx('notes', 'readwrite', s => s.delete(id)),
-  all: () => tx('notes', 'readonly', s => s.getAll()),
-  async where(pred) { return (await notes.all()).filter(pred); },
+// ---------- files ----------
+export const files = {
+  get: id => tx('files', 'readonly', s => s.files.get(id)),
+  put: f => tx('files', 'readwrite', s => s.files.put(f)),
+  async bySource(sourceId) {
+    const list = await tx('files', 'readonly', s => s.files.index('sourceId').getAll(sourceId));
+    return list.sort((a, b) => a.order - b.order);
+  },
+  del: id => tx('files', 'readwrite', s => s.files.delete(id)),
+  all: () => tx('files', 'readonly', s => s.files.getAll()),
 };
 
-export const log = {
-  add: (type, detail = '') => tx('log', 'readwrite', s => s.add({ ts: new Date().toISOString(), type, detail: String(detail) })),
-  all: () => tx('log', 'readonly', s => s.getAll()),
-  clear: () => tx('log', 'readwrite', s => s.clear()),
+// ---------- annotations ----------
+export const annotations = {
+  get: id => tx('annotations', 'readonly', s => s.annotations.get(id)),
+  async add(data) {
+    const t = now();
+    const a = { id: data.id ?? newId('a-'), sourceId: data.sourceId, type: data.type ?? 'note', pos: data.pos,
+      quote: data.quote ?? '', comment: data.comment ?? '', tags: data.tags ?? [], chapter: data.chapter ?? '',
+      createdAt: data.createdAt ?? t, updatedAt: t };
+    await tx('annotations', 'readwrite', s => s.annotations.add(a));
+    return a;
+  },
+  update: (id, patch) => tx('annotations', 'readwrite', async s => {
+    const cur = await wrap(s.annotations.get(id));
+    if (!cur) return null;
+    const next = { ...cur, ...patch, updatedAt: now() };
+    s.annotations.put(next);
+    return next;
+  }),
+  /** soft delete (kept for sync/export history); purge() removes for real */
+  remove: id => annotations.update(id, { deleted: true }),
+  purge: id => tx('annotations', 'readwrite', s => s.annotations.delete(id)),
+  async bySource(sourceId, { deleted = false } = {}) {
+    const list = await tx('annotations', 'readonly', s => s.annotations.index('sourceId').getAll(sourceId));
+    return list.filter(a => deleted || !a.deleted).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  },
+  all: () => tx('annotations', 'readonly', s => s.annotations.getAll()),
 };
 
+// ---------- settings ----------
+export const DEFAULTS = {
+  furthestThresholdSec: 60, // phase 2: how far back a jump must go before "furthest position" is offered
+  readerFont: 100,
+  readerHideScans: false,
+  audioRate: 1,
+};
+export const settings = {
+  async get(key) {
+    const r = await tx('settings', 'readonly', s => s.settings.get(key));
+    return r ? r.value : DEFAULTS[key];
+  },
+  set: (key, value) => tx('settings', 'readwrite', s => s.settings.put({ key, value })),
+  async all() {
+    const rows = await tx('settings', 'readonly', s => s.settings.getAll());
+    return { ...DEFAULTS, ...Object.fromEntries(rows.map(r => [r.key, r.value])) };
+  },
+};
+
+// ---------- file-byte fallback (used by store.js) ----------
 export const blobs = {
-  get: key => tx('blobs', 'readonly', s => s.get(key)),
-  set: (key, value) => tx('blobs', 'readwrite', s => s.put(value, key)),
-  del: key => tx('blobs', 'readwrite', s => s.delete(key)),
+  get: key => tx('blobs', 'readonly', s => s.blobs.get(key)),
+  set: (key, value) => tx('blobs', 'readwrite', s => s.blobs.put(value, key)),
+  del: key => tx('blobs', 'readwrite', s => s.blobs.delete(key)),
 };
+
+/** Info for the settings screen and tests. */
+export async function stats() {
+  const [src, fl, an] = await Promise.all([sources.all(), files.all(), annotations.all()]);
+  return { sources: src.length, files: fl.length, bytes: fl.reduce((n, f) => n + (f.size || 0), 0), annotations: an.filter(a => !a.deleted).length, schemaVersion: SCHEMA_VERSION };
+}

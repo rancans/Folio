@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="lv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Folio">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="../manifest.json">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<link rel="icon" href="../icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<title>Folio – laboratorija</title>
+</head>
+<body>
+<header class="bar"><a class="back" href="../">‹ Folio</a><h1>Laboratorija (fāze 0)</h1><span style="min-width:44px"></span></header>
+<main>
+  <p class="muted">Fāzes 0 riska testi (R1–R5). Tiem ir sava, atsevišķa datu bāze; dati netiek rādīti bibliotēkā. Darbojas tikai tiešsaistē (nav kešatmiņā).</p>
+  <h2>Testi</h2>
+  <ul class="list">
+    <li><a href="test-audio.html">🎧 Audio (R1, R3)</a></li>
+    <li><a href="test-epub.html">📖 EPUB (R2)</a></li>
+    <li><a href="test-share.html">📤 Eksports un saites (R4, R5)</a></li>
+    <li><a href="test-info.html">ℹ️ Ierīces informācija</a></li>
+  </ul>
+  <h2>Versija</h2>
+  <div class="card">
+    <div>Build: <b id="version" data-version>?</b></div>
+    <div class="muted" id="sw-status">Service worker: …</div>
+    <div class="muted" id="mode"></div>
+  </div>
+</main>
+<script type="module">
+  import { initPage, $, isStandalone } from './js/ui.js';
+  initPage();
+  $('#mode').textContent = 'Režīms: ' + (isStandalone() ? 'instalēta lietotne (standalone)' : 'pārlūks');
+  async function sw() {
+    if (!('serviceWorker' in navigator)) { $('#sw-status').textContent = 'Service worker: nav atbalstīts'; return; }
+    const reg = await navigator.serviceWorker.ready;
+    const keys = await caches.keys();
+    $('#sw-status').textContent = `Service worker: ${reg.active ? 'aktīvs' : 'nav aktīvs'}, kešatmiņa: ${keys.join(', ') || '—'}`;
+    document.body.dataset.swReady = '1';
+  }
+  sw();
+</script>
+</body>
+</html>

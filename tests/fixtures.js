@@ -371,6 +371,92 @@ async function pagedEpub() {
   return out;
 }
 
+// EPUB 3 with a cover image (manifest item properties="cover-image") – library cover extraction
+async function coverEpub() {
+  const out = path.join(DIR, 'cover-book.epub');
+  if (fs.existsSync(out)) return out;
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`);
+  zip.file('OEBPS/content.opf', `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="lv">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">urn:uuid:22345678-1234-4234-8234-123456789abc</dc:identifier>
+    <dc:title>Vāka grāmata</dc:title>
+    <dc:creator>Anna Bērziņa</dc:creator>
+    <dc:language>lv</dc:language>
+    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`);
+  zip.file('OEBPS/nav.xhtml', xhtml('Saturs', `<nav epub:type="toc" id="toc"><ol><li><a href="ch1.xhtml">Vienīgā nodaļa</a></li></ol></nav>`));
+  zip.file('OEBPS/cover.png', png(300, 450));
+  zip.file('OEBPS/ch1.xhtml', xhtml('Nodaļa', `<h1>Vienīgā nodaļa</h1>\n${Array.from({ length: 10 }, (_, i) => para(1, i + 1)).join('\n')}`));
+  fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/epub+zip' }));
+  return out;
+}
+
+// EPUB with 40 chapters: the contents list must scroll inside its sheet
+async function manyChaptersEpub() {
+  const out = path.join(DIR, 'many-chapters.epub');
+  if (fs.existsSync(out)) return out;
+  const zip = new JSZip();
+  const N = 40, ids = Array.from({ length: N }, (_, i) => i + 1);
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+  zip.file('META-INF/container.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`);
+  zip.file('OEBPS/content.opf', `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="lv">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">urn:uuid:32345678-1234-4234-8234-123456789abc</dc:identifier>
+    <dc:title>Daudz nodaļu</dc:title><dc:language>lv</dc:language>
+    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+  </metadata>
+  <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    ${ids.map(i => `<item id="c${i}" href="c${i}.xhtml" media-type="application/xhtml+xml"/>`).join('\n    ')}</manifest>
+  <spine>${ids.map(i => `<itemref idref="c${i}"/>`).join('')}</spine>
+</package>`);
+  zip.file('OEBPS/nav.xhtml', xhtml('Saturs', `<nav epub:type="toc" id="toc"><ol>${ids.map(i => `<li><a href="c${i}.xhtml">Nodaļa numur ${i}</a></li>`).join('')}</ol></nav>`));
+  for (const i of ids) zip.file(`OEBPS/c${i}.xhtml`, xhtml(`N${i}`, `<h1>Nodaļa numur ${i}</h1>\n${para(i, 1)}`));
+  fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/epub+zip' }));
+  return out;
+}
+
+// MP3 with ID3v2 tags (album/artist/title), the first one with embedded front-cover art
+function taggedMp3(name, seconds, freq, title, withCover) {
+  const out = path.join(DIR, name);
+  if (fs.existsSync(out)) return out;
+  const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `sine=frequency=${freq}:duration=${seconds}`];
+  if (withCover) {
+    const pngFile = path.join(DIR, 'audio-cover.png');
+    fs.writeFileSync(pngFile, png(200, 200));
+    args.push('-i', pngFile, '-map', '0:a', '-map', '1:v', '-c:v', 'png', '-disposition:v', 'attached_pic', '-metadata:s:v', 'comment=Cover (front)');
+  }
+  args.push('-c:a', 'libmp3lame', '-b:a', '64k', '-id3v2_version', '3',
+    '-metadata', `title=${title}`, '-metadata', 'album=Testa audiogrāmata', '-metadata', 'artist=Jānis Lasītājs', out);
+  execFileSync('ffmpeg', args);
+  return out;
+}
+
+// M4B (AAC in MP4) with iTunes-style tags
+function taggedM4b(name) {
+  const out = path.join(DIR, name);
+  if (fs.existsSync(out)) return out;
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=500:duration=3',
+    '-c:a', 'aac', '-b:a', '64k', '-metadata', 'title=M4B nodaļa', '-metadata', 'album=M4B grāmata', '-metadata', 'artist=Līga Autore', '-f', 'ipod', out]);
+  return out;
+}
+
 async function make() {
   fs.mkdirSync(DIR, { recursive: true });
   return {
@@ -383,6 +469,12 @@ async function make() {
     fxlOcr: await fxlOcrEpub(),
     reflowOcr: await reflowOcrEpub(),
     paged: await pagedEpub(),
+    cover: await coverEpub(),
+    many: await manyChaptersEpub(),
+    b1: taggedMp3('book-01.mp3', 4, 330, 'Pirmā daļa', true),
+    b2: taggedMp3('book-02.mp3', 4, 440, 'Otrā daļa', false),
+    m4b: taggedM4b('tagged.m4b'),
+    b3: taggedMp3('book-03.mp3', 4, 550, 'Trešā daļa', false),
   };
 }
 

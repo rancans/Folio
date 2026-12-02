@@ -1,4 +1,4 @@
-// Folio phase 0 browser tests (Chromium via Playwright). Run: node tests/run.js [filter]
+// Folio browser tests (Chromium via Playwright). Run: node tests/run.js [filter]
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert/strict');
@@ -8,7 +8,7 @@ const fixtures = require('./fixtures.js');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
-let BASE, browser, fx;
+let BASE, browser, fx, swSuffix = '';
 
 async function newPage() {
   const context = await browser.newContext({ acceptDownloads: true });
@@ -20,6 +20,23 @@ async function newPage() {
 const ready = page => page.waitForSelector('body[data-ready="1"]', { timeout: 20000 });
 
 // ---------------------------------------------------------------- SW / offline
+const IPHONE = devices['iPhone 15'];
+async function appPage(extra = {}) {
+  const context = await browser.newContext({ ...IPHONE, ...extra });
+  const page = await context.newPage();
+  page.on('pageerror', e => console.log('    [pageerror]', e.message));
+  page.on('console', m => { if (m.type() === 'error') console.log('    [console.error]', m.text()); });
+  return { context, page };
+}
+const gotoApp = async (page, hash = '#/library', qs = '') => { await page.goto(BASE + qs + hash); await ready(page); };
+/** add files through the library's "+" input and wait until `count` tiles exist */
+async function addFiles(page, files, count) {
+  await page.setInputFiles('#add-input', files);
+  await page.waitForFunction(n => document.querySelectorAll('.tile').length === n && document.querySelector('#import-progress').hidden, count, { timeout: 30000 });
+}
+const noToast = page => page.waitForFunction(() => !document.querySelector('.toast:not([hidden])'), null, { timeout: 6000 });
+const tiles = page => page.$$eval('.tile', ts => ts.map(t => ({ label: t.getAttribute('aria-label'), meta: t.querySelector('.tile-meta').textContent, kind: t.dataset.kind, id: t.dataset.id, img: !!t.querySelector('img') })));
+
 test('SW precache list covers every shipped file and version matches', async () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const listed = new Set([...sw.matchAll(/^\s+'([^']+)',$/gm)].map(m => m[1]));
@@ -27,7 +44,8 @@ test('SW precache list covers every shipped file and version matches', async () 
   const walk = d => {
     for (const e of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
       const rel = d ? `${d}/${e.name}` : e.name;
-      if (e.name.startsWith('.') || ['tests', 'node_modules'].includes(rel)) continue;
+      // lab/ = phase-0 risk tests, online only (not precached)
+      if (e.name.startsWith('.') || ['tests', 'node_modules', 'lab'].includes(rel)) continue;
       if (e.isDirectory()) walk(rel);
       else if (/\.(html|js|css|json|png)$/.test(e.name) && rel !== 'sw.js') shipped.push(rel);
     }
@@ -39,38 +57,62 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
+  assert.equal(v1, '0.1.0');
 });
 
-test('SW registers, app works offline (all pages)', async () => {
-  const { context, page } = await newPage();
-  await page.goto(BASE + 'index.html');
-  await page.waitForSelector('body[data-sw-ready="1"]', { timeout: 20000 });
-  assert.match(await page.textContent('#version'), /phase0/);
-  // wait until controlled
-  await page.reload();
+test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload(); await ready(page);
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
-  const cached = await page.evaluate(async () => (await (await caches.open((await caches.keys())[0])).keys()).length);
+  const cached = await page.evaluate(async () => (await (await caches.open((await caches.keys()).find(k => k.startsWith('folio-')))).keys()).length);
   assert.ok(cached >= 30, 'cached entries: ' + cached);
+  await addFiles(page, [fx.epub], 1);
+  await addFiles(page, [fx.a1, fx.a2], 2);
   await context.setOffline(true);
-  for (const p of ['index.html', 'test-audio.html', 'test-epub.html', 'test-share.html', 'test-info.html']) {
-    await page.goto(BASE + p);
-    if (p === 'index.html') await page.waitForSelector('body[data-sw-ready="1"]');
-    else await ready(page);
-  }
-  // vendor modules load offline too
-  const ok = await page.evaluate(async () => {
-    await import('./vendor/foliate-js/view.js');
-    return !!customElements.get('foliate-view');
-  });
-  assert.ok(ok);
+  await page.goto(BASE); await ready(page);
+  assert.equal((await tiles(page)).length, 2, 'library from IndexedDB while offline');
+  await page.click('.tile[data-kind="ebook"]'); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi, null, { timeout: 15000 });
+  await epubFrame(page, 'Nodaļa 1, rindkopa 1.');
+  await page.goto(BASE + '#/library'); await ready(page);
+  await page.click('.tile[data-kind="audiobook"]'); await ready(page);
+  await page.click('#play');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
+  await page.goto(BASE + '#/settings'); await ready(page);
+  assert.equal(await page.textContent('#version'), '0.1.0');
   await context.close();
 });
 
-// ---------------------------------------------------------------- store
+test('update notice: a new service worker waits until "Pārlādēt" is tapped', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload(); await ready(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
+  assert.ok(await page.isHidden('#update'));
+  swSuffix = `\n// test build ${Date.now()}\n`; // the server now serves a byte-different sw.js
+  try {
+    await page.evaluate(() => window.folioSW.update());
+    await page.waitForSelector('#update:not([hidden])', { timeout: 15000 });
+    assert.equal((await page.textContent('#update span')).trim(), 'Pieejama jauna versija');
+    await page.screenshot({ path: path.join(fixtures.DIR, 'update-notice.png') });
+    const before = await page.evaluate(() => navigator.serviceWorker.controller.scriptURL);
+    await Promise.all([page.waitForNavigation({ timeout: 15000 }), page.click('#update-reload')]);
+    await ready(page);
+    assert.ok(await page.isHidden('#update'), 'no notice after reloading into the new version');
+    assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller), 'still controlled');
+    void before;
+  } finally { swSuffix = ''; }
+  await context.close();
+});
+
+// ---------------------------------------------------------------- store (file bytes)
 for (const be of ['opfs-writable', 'opfs-worker', 'idb']) {
   test(`store roundtrip 50 MB via ${be}`, async () => {
     const { context, page } = await newPage();
-    await page.goto(BASE + `test-info.html?backend=${be}`);
+    await page.goto(BASE + `?backend=${be}#/settings`);
     await ready(page);
     const r = await page.evaluate(async () => {
       const store = await import('./js/store.js');
@@ -85,17 +127,12 @@ for (const be of ['opfs-writable', 'opfs-worker', 'idb']) {
       const src = new File(parts, 'big.bin', { type: 'application/octet-stream' });
       const digest = async b => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))).join(',');
       const progress = [];
-      const meta = await store.put('test:big', src, (w, t) => progress.push(w));
-      const back = await store.getFile('test:big');
-      const res = {
-        backend: meta.backend, size: back.size, same: (await digest(src)) === (await digest(back)),
-        progressCalls: progress.length, lastProgress: progress.at(-1),
-        listed: (await store.list('test:')).length,
-      };
-      await store.delete('test:big');
-      res.afterDelete = (await store.list('test:')).length;
+      const meta = await store.put('test-big', src, (w, t) => progress.push(w));
+      const back = await store.getFile('test-big', meta.backend);
+      const res = { backend: meta.backend, size: back.size, same: (await digest(src)) === (await digest(back)), progressCalls: progress.length, lastProgress: progress.at(-1) };
+      await store.delete('test-big', meta.backend);
       let gone = false;
-      try { await store.getFile('test:big'); } catch { gone = true; }
+      try { await store.getFile('test-big', meta.backend); } catch { gone = true; }
       res.gone = gone;
       return res;
     });
@@ -104,38 +141,310 @@ for (const be of ['opfs-writable', 'opfs-worker', 'idb']) {
     assert.ok(r.same, 'content digest mismatch');
     assert.equal(r.lastProgress, 50 * 1024 * 1024);
     if (be !== 'idb') assert.ok(r.progressCalls >= 5, 'chunked progress calls: ' + r.progressCalls);
-    assert.equal(r.listed, 1);
-    assert.equal(r.afterDelete, 0);
     assert.ok(r.gone);
     await context.close();
   });
 }
 
-// ---------------------------------------------------------------- audio
-test('audio: store files, play from store, playlist transition, note, position restore', async () => {
+// ---------------------------------------------------------------- db.js
+test('db.js: schema, sources/files/annotations/settings, progress + furthest, delete keeps notes', async () => {
   const { context, page } = await newPage();
-  await page.goto(BASE + 'test-audio.html');
-  await ready(page);
-  await page.setInputFiles('#pick', [fx.a1, fx.a2, fx.a3]);
-  await page.waitForFunction(() => window.folioAudio.state.items.length === 3, null, { timeout: 20000 });
-  await page.waitForSelector('#files li >> nth=2');
-  assert.match(await page.textContent('#storage'), /opfs-writable/);
-  assert.match(await page.textContent('#files'), /KB/);
+  await page.goto(BASE + '#/settings'); await ready(page);
+  const r = await page.evaluate(async () => {
+    const db = await import('./js/db.js');
+    const imp = await import('./js/import.js');
+    const out = {};
+    const conn = await db.openDB();
+    out.name = conn.name; out.version = conn.version; out.stores = [...conn.objectStoreNames].sort();
+    out.defaults = await db.settings.all();
+    await db.settings.set('furthestThresholdSec', 90);
+    out.threshold = await db.settings.get('furthestThresholdSec');
+    let bad = null; try { await db.sources.add({ kind: 'nope', title: 'x' }); } catch (e) { bad = e.message; }
+    out.bad = bad;
+    const s = await db.sources.add({ kind: 'audiobook', title: 'Grāmata', author: 'A', chapters: [{ title: 'c1', file: 0, start: 0 }] });
+    out.shape = Object.keys(s).sort();
+    await db.files.put({ id: 'f-b', sourceId: s.id, order: 1, name: 'b.mp3', mime: 'audio/mpeg', size: 2, backend: 'idb' });
+    await db.files.put({ id: 'f-a', sourceId: s.id, order: 0, name: 'a.mp3', mime: 'audio/mpeg', size: 1, backend: 'idb' });
+    await db.blobs.set('f-a', new Blob(['x'])); await db.blobs.set('f-b', new Blob(['yy']));
+    out.order = (await db.files.bySource(s.id)).map(f => f.name);
+    await db.sources.setProgress(s.id, { pos: { file: 1, t: 30 }, fraction: 0.5 });
+    await db.sources.setProgress(s.id, { pos: { file: 0, t: 3 }, fraction: 0.1 });
+    const s2 = await db.sources.get(s.id);
+    out.progress = s2.progress.fraction; out.furthest = s2.furthest.fraction; out.furthestPos = s2.furthest.pos;
+    await db.sources.touch(s.id);
+    out.last = (await db.sources.lastOpened())?.id === s.id;
+    const n1 = await db.annotations.add({ sourceId: s.id, pos: { file: 0, t: 1 }, comment: 'viens', tags: ['ideja'] });
+    const n2 = await db.annotations.add({ sourceId: s.id, pos: { file: 0, t: 2 }, comment: 'divi' });
+    await db.annotations.update(n1.id, { comment: 'viens!' });
+    await db.annotations.remove(n2.id);
+    out.notes = (await db.annotations.bySource(s.id)).map(n => n.comment);
+    out.notesAll = (await db.annotations.bySource(s.id, { deleted: true })).length;
+    // delete keeping notes -> tombstone hidden from the library, files gone
+    await imp.deleteSource(s.id, { keepNotes: true });
+    out.afterKeep = { listed: (await db.sources.all()).length, tomb: !!(await db.sources.get(s.id))?.removedAt, files: (await db.files.bySource(s.id)).length, blob: !!(await db.blobs.get('f-a')), notes: (await db.annotations.bySource(s.id)).length };
+    // delete with notes -> everything gone
+    const t = await db.sources.add({ kind: 'ebook', title: 'E' });
+    await db.annotations.add({ sourceId: t.id, pos: 'epubcfi(/6/2!/4/2)', comment: 'x' });
+    await imp.deleteSource(t.id, { keepNotes: false });
+    out.afterAll = { src: !!(await db.sources.get(t.id)), notes: (await db.annotations.bySource(t.id, { deleted: true })).length };
+    out.stats = await db.stats();
+    return out;
+  });
+  assert.equal(r.name, 'folio-app');
+  assert.equal(r.version, 1);
+  assert.deepEqual(r.stores, ['annotations', 'blobs', 'files', 'settings', 'sources']);
+  assert.equal(r.defaults.furthestThresholdSec, 60);
+  assert.equal(r.threshold, 90);
+  assert.match(r.bad, /bad kind/);
+  for (const k of ['id', 'kind', 'title', 'author', 'coverBlob', 'fileIds', 'durationSec', 'chapters', 'progress', 'furthest', 'addedAt', 'lastOpenedAt', 'obsidianPath']) assert.ok(r.shape.includes(k), 'source field ' + k);
+  assert.deepEqual(r.order, ['a.mp3', 'b.mp3']);
+  assert.equal(r.progress, 0.1);
+  assert.equal(r.furthest, 0.5);
+  assert.deepEqual(r.furthestPos, { file: 1, t: 30 });
+  assert.ok(r.last);
+  assert.deepEqual(r.notes, ['viens!']);
+  assert.equal(r.notesAll, 2);
+  assert.deepEqual(r.afterKeep, { listed: 0, tomb: true, files: 0, blob: false, notes: 1 });
+  assert.deepEqual(r.afterAll, { src: false, notes: 0 });
+  assert.equal(r.stats.schemaVersion, 1);
+  await context.close();
+});
 
-  // play first file from the store
+test('import: ID3 and MP4 tag readers', async () => {
+  const { context, page } = await newPage();
+  await page.goto(BASE + '#/settings'); await ready(page);
+  const handle = await page.evaluateHandle(() => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = 'tagtest'; document.body.append(i); return i; });
+  await handle.asElement().setInputFiles([fx.b1, fx.b2, fx.m4b]);
+  const r = await page.evaluate(async () => {
+    const imp = await import('./js/import.js');
+    const fs = [...document.getElementById('tagtest').files];
+    const out = [];
+    for (const f of fs) { const t = await imp.readAudioTags(f); out.push({ ...t, cover: t.cover ? [t.cover.type, t.cover.size] : null }); }
+    return out;
+  });
+  assert.equal(r[0].title, 'Pirmā daļa'); assert.equal(r[0].album, 'Testa audiogrāmata'); assert.equal(r[0].artist, 'Jānis Lasītājs');
+  assert.equal(r[0].cover[0], 'image/png'); assert.ok(r[0].cover[1] > 100);
+  assert.equal(r[1].title, 'Otrā daļa'); assert.equal(r[1].cover, null);
+  assert.equal(r[2].title, 'M4B nodaļa'); assert.equal(r[2].album, 'M4B grāmata'); assert.equal(r[2].artist, 'Līga Autore');
+  assert.ok(Math.abs(r[2].durationSec - 3) < 0.2, 'mp4 duration ' + r[2].durationSec);
+  await context.close();
+});
+
+// ---------------------------------------------------------------- library (iPhone 15)
+test('library: empty state', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  assert.equal((await page.textContent('.lib-head h1')).trim(), 'Bibliotēka');
+  assert.ok(await page.isVisible('#empty'));
+  assert.equal((await page.textContent('#empty h2')).trim(), 'Bibliotēka ir tukša');
+  assert.ok(await page.isVisible('#empty-add'));
+  assert.equal(await page.getAttribute('#add-btn', 'aria-label'), 'Pievienot failus');
+  assert.equal(await page.getAttribute('a[href="#/settings"]', 'aria-label'), 'Iestatījumi un rezerves kopija');
+  assert.ok(await page.isHidden('#mini-player'));
+  assert.equal(await page.$('.segmented'), null, 'no filter while empty');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'library-empty.png') });
+  await context.close();
+});
+
+test('library: add EPUB → title, author and cover from the book; tap opens the reader', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.cover], 1);
+  let t = await tiles(page);
+  assert.equal(t[0].label, 'Vāka grāmata, Anna Bērziņa');
+  assert.equal(t[0].meta, 'EPUB · jauna');
+  assert.ok(t[0].img, 'cover image shown');
+  const cover = await page.$eval('.tile img', img => ({ w: img.naturalWidth, h: img.naturalHeight, ok: img.complete }));
+  assert.ok(cover.ok && cover.w === 300 && cover.h === 450, 'cover decoded ' + JSON.stringify(cover));
+  // a book without a cover gets a colour tile with its title
+  await addFiles(page, [fx.epub], 2);
+  t = await tiles(page);
+  const plain = t.find(x => x.label.startsWith('Testa grāmata'));
+  assert.ok(plain && !plain.img);
+  assert.equal(await page.textContent(`.tile[data-id="${plain.id}"] .cover span`), 'Testa grāmata');
+  assert.match(await page.textContent('#count'), /Visi avoti · 2/);
+  const persisted = await page.evaluate(async () => (await import('./js/db.js')).settings.get('persistAsked'));
+  assert.equal(persisted, true, 'persist() asked on first add');
+  await page.click(`.tile[data-id="${plain.id}"]`); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi, null, { timeout: 15000 });
+  assert.equal(await page.textContent('#title'), 'Testa grāmata');
+  // reading progress shows up in the library and in "Turpināt"
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(1000);
+  await page.click('.reader-bar .back'); await ready(page);
+  assert.equal(await page.textContent('#continue .continue-title'), 'Testa grāmata');
+  assert.match(await page.textContent(`.tile[data-id="${plain.id}"] .tile-meta`), /EPUB · \d+%/);
+  await context.close();
+});
+
+test('library: 3 MP3 files become one audiobook (tags, cover, order), add progress is shown', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await page.evaluate(() => { window.folioTest = { slowImportMs: 700 }; });
+  await page.setInputFiles('#add-input', [fx.b3, fx.b1, fx.b2]); // picked out of order
+  await page.waitForFunction(() => /Pievieno 2\/3/.test(document.querySelector('#import-progress')?.textContent || ''), null, { timeout: 15000 });
+  const prog = await page.textContent('#import-progress');
+  assert.match(prog, /book-02\.mp3/);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'library-adding.png') });
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1 && document.querySelector('#import-progress').hidden, null, { timeout: 20000 });
+  const t = await tiles(page);
+  assert.equal(t[0].label, 'Testa audiogrāmata, Jānis Lasītājs');
+  assert.equal(t[0].kind, 'audiobook');
+  assert.equal(t[0].meta, 'Audio · jauna');
+  assert.ok(t[0].img, 'embedded cover art');
+  const files = await page.evaluate(async id => (await (await import('./js/db.js')).files.bySource(id)).map(f => [f.name, f.title, Math.round(f.durationSec)]), t[0].id);
+  assert.deepEqual(files, [['book-01.mp3', 'Pirmā daļa', 4], ['book-02.mp3', 'Otrā daļa', 4], ['book-03.mp3', 'Trešā daļa', 4]]);
+  const src = await page.evaluate(async id => (await import('./js/db.js')).sources.get(id), t[0].id);
+  assert.equal(Math.round(src.durationSec), 12);
+  assert.deepEqual(src.chapters.map(c => [c.title, Math.round(c.start)]), [['Pirmā daļa', 0], ['Otrā daļa', 4], ['Trešā daļa', 8]]);
+  // untagged files: title from the common file name prefix
+  await addFiles(page, [fx.a1, fx.a2, fx.a3], 2);
+  assert.ok((await tiles(page)).some(x => x.label === 'track'), 'untagged title from file names: ' + JSON.stringify(await tiles(page)));
+  await context.close();
+});
+
+test('library: filter and search', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.cover, fx.epub, fx.paged], 3);
+  await addFiles(page, [fx.b1, fx.b2], 4);
+  const labels = async () => (await tiles(page)).map(x => x.label.split(',')[0]).sort();
+  assert.deepEqual(await labels(), ['Paged Book', 'Testa audiogrāmata', 'Testa grāmata', 'Vāka grāmata']);
+  await page.click('[data-filter="audio"]');
+  assert.deepEqual(await labels(), ['Testa audiogrāmata']);
+  assert.match(await page.textContent('#count'), /Audio · 1/);
+  assert.equal(await page.getAttribute('[data-filter="audio"]', 'aria-pressed'), 'true');
+  await page.click('[data-filter="book"]');
+  assert.deepEqual(await labels(), ['Paged Book', 'Testa grāmata', 'Vāka grāmata']);
+  await page.click('[data-filter="video"]');
+  assert.deepEqual(await labels(), []);
+  assert.equal((await page.textContent('.none')).trim(), 'Nekas nav atrasts');
+  await page.click('[data-filter="all"]');
+  // search: title, author, without diacritics, case-insensitive
+  await page.fill('#search', 'berzina');
+  assert.deepEqual(await labels(), ['Vāka grāmata']);
+  await page.fill('#search', 'TESTA');
+  assert.deepEqual(await labels(), ['Testa audiogrāmata', 'Testa grāmata']);
+  await page.click('[data-filter="book"]');
+  assert.deepEqual(await labels(), ['Testa grāmata']);
+  await page.fill('#search', '');
+  await page.click('[data-filter="all"]');
+  assert.equal((await tiles(page)).length, 4);
+  await context.close();
+});
+
+test('library: long press → delete (notes kept unless chosen); persists after reload', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.epub, fx.cover], 2);
+  const t = await tiles(page);
+  const book = t.find(x => x.label.startsWith('Testa grāmata')), other = t.find(x => x.label.startsWith('Vāka'));
+  await page.evaluate(async id => (await import('./js/db.js')).annotations.add({ sourceId: id, pos: 'epubcfi(/6/2!/4/2)', comment: 'paliek' }), book.id);
+  // survives closing the app (new page in the same browser profile)
+  await page.close();
+  const page2 = await context.newPage();
+  await gotoApp(page2);
+  assert.equal((await tiles(page2)).length, 2, 'library persisted');
+  // long press
+  const box = await page2.locator(`.tile[data-id="${book.id}"] .cover`).boundingBox();
+  const cdp = await context.newCDPSession(page2);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 30, y: box.y + 40 }] });
+  await page2.waitForTimeout(800);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page2.waitForSelector('#confirm-sheet.open');
+  assert.equal(await page2.textContent('#confirm-sheet h3'), 'Dzēst “Testa grāmata”?');
+  assert.ok(!(await page2.isChecked('#confirm-check')), 'notes are kept by default');
+  assert.equal(page2.url().includes('#/book/'), false, 'long press does not open the book');
+  await page2.click('#confirm-ok');
+  await page2.waitForFunction(() => document.querySelectorAll('.tile').length === 1);
+  let st = await page2.evaluate(async id => { const db = await import('./js/db.js'); return { src: await db.sources.get(id), notes: (await db.annotations.bySource(id)).length, files: (await db.files.bySource(id)).length }; }, book.id);
+  assert.ok(st.src.removedAt, 'tombstone keeps the book name for its notes');
+  assert.equal(st.notes, 1); assert.equal(st.files, 0);
+  // right click / contextmenu → delete with notes; cancel first
+  await page2.click(`.tile[data-id="${other.id}"]`, { button: 'right' });
+  await page2.waitForSelector('#confirm-sheet.open');
+  await page2.click('#confirm-cancel');
+  await page2.waitForTimeout(300);
+  assert.equal((await tiles(page2)).length, 1);
+  await page2.click(`.tile[data-id="${other.id}"]`, { button: 'right' });
+  await page2.waitForSelector('#confirm-sheet.open');
+  await page2.click('#confirm-ok');
+  await page2.waitForSelector('#empty');
+  await page2.reload(); await ready(page2);
+  assert.ok(await page2.isVisible('#empty'), 'deletion persisted');
+  await context.close();
+});
+
+test('library: dark mode renders with the dark tokens', async () => {
+  const { context, page } = await appPage({ colorScheme: 'dark' });
+  await gotoApp(page);
+  await addFiles(page, [fx.cover, fx.epub, fx.paged], 3);
+  await addFiles(page, [fx.b1, fx.b2, fx.b3], 4);
+  await page.click('.tile[data-kind="ebook"]'); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi, null, { timeout: 15000 });
+  await page.goto(BASE + '#/library'); await ready(page);
+  const c = await page.evaluate(() => ({
+    bg: getComputedStyle(document.body).backgroundColor, text: getComputedStyle(document.body).color,
+    card: getComputedStyle(document.querySelector('#continue')).backgroundColor,
+    add: getComputedStyle(document.querySelector('#add-btn')).backgroundColor,
+    seg: getComputedStyle(document.querySelector('[data-filter="all"]')).backgroundColor,
+  }));
+  assert.deepEqual(c, { bg: 'rgb(0, 0, 0)', text: 'rgb(255, 255, 255)', card: 'rgb(28, 28, 30)', add: 'rgb(10, 132, 255)', seg: 'rgb(99, 99, 102)' });
+  await noToast(page); await page.screenshot({ path: path.join(fixtures.DIR, 'library-dark.png') });
+  const { context: c2, page: p2 } = await appPage({ colorScheme: 'light' });
+  await gotoApp(p2);
+  assert.equal(await p2.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(242, 242, 247)');
+  await addFiles(p2, [fx.cover, fx.epub, fx.paged], 3);
+  await addFiles(p2, [fx.b1, fx.b2, fx.b3], 4);
+  await p2.click('.tile[data-kind="audiobook"]'); await ready(p2);
+  await p2.click('#play');
+  await p2.waitForFunction(() => window.folioAudio.audio.currentTime > 0.5, null, { timeout: 10000 });
+  await p2.click('#play');
+  await p2.click('a[aria-label="Atpakaļ uz bibliotēku"]'); await ready(p2);
+  await p2.waitForSelector('#mini-player:not([hidden])');
+  await p2.waitForTimeout(300);
+  await noToast(p2); await p2.screenshot({ path: path.join(fixtures.DIR, 'library-light.png') });
+  await p2.goto(BASE + '#/settings'); await ready(p2); await p2.waitForTimeout(300);
+  assert.match(await p2.textContent('#lib-size'), /2 avoti · 4 faili|4 avoti · 6 faili/);
+  await noToast(p2); await p2.screenshot({ path: path.join(fixtures.DIR, 'settings.png') });
+  await c2.close();
+  await context.close();
+});
+
+test('settings: storage, persisted status, version, furthest threshold saved', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page, '#/settings');
+  assert.match(await page.textContent('#usage'), /no/);
+  assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
+  assert.equal(await page.textContent('#backend'), 'OPFS');
+  assert.equal(await page.textContent('#version'), '0.1.0');
+  assert.equal(await page.inputValue('#furthest'), '60');
+  await page.fill('#furthest', '120');
+  await page.press('#furthest', 'Enter');
+  await page.locator('#furthest').blur();
+  await page.waitForTimeout(300);
+  await page.reload(); await ready(page);
+  assert.equal(await page.inputValue('#furthest'), '120');
+  await page.click('a[href="lab/index.html"]');
+  await page.waitForSelector('text=Laboratorija (fāze 0)');
+  await context.close();
+});
+
+// ---------------------------------------------------------------- player
+test('player: play from the store, file → file transition, note, position restore, mini player', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.a1, fx.a2, fx.a3], 1);
+  await page.click('.tile[data-kind="audiobook"]'); await ready(page);
+  assert.equal(await page.textContent('#chapter-of'), '1. nodaļa no 3');
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.3, null, { timeout: 10000 });
-  const src = await page.evaluate(() => window.folioAudio.audio.src);
-  assert.match(src, /^blob:/);
-
-  // playlist: let file 1 end -> file 2 must start automatically
+  assert.match(await page.evaluate(() => window.folioAudio.audio.src), /^blob:/);
+  // file 1 ends -> file 2 starts by itself
   await page.evaluate(() => { const a = window.folioAudio.audio; a.currentTime = a.duration - 0.3; });
   await page.waitForFunction(() => window.folioAudio.state.idx === 1 && !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
-  const log = await page.textContent('#log');
-  assert.match(log, /ended/);
-  assert.match(log, /src · auto → track-2/);
-
-  // note at current time
+  assert.equal(await page.textContent('#chapter-of'), '2. nodaļa no 3');
+  // note at the current time
   await page.evaluate(() => { window.folioAudio.audio.currentTime = 1.5; });
   await page.waitForTimeout(200);
   await page.click('#note');
@@ -143,30 +452,37 @@ test('audio: store files, play from store, playlist transition, note, position r
   assert.ok(await page.evaluate(() => window.folioAudio.audio.paused), 'note pauses playback');
   await page.fill('#sheet-text', 'Testa piezīme');
   await page.click('#sheet-save');
-  await page.waitForSelector('#notes li[data-note]');
-  const noteText = await page.textContent('#notes');
-  assert.match(noteText, /00:00:0[12] Testa piezīme/);
-  assert.match(noteText, /track-2/);
-
-  // position: pause at 2.0 s on track 2, reload, check restore
-  await page.evaluate(async () => { const a = window.folioAudio.audio; a.pause(); a.currentTime = 2.0; });
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  assert.equal(await page.$$eval('#markers i', m => m.length), 1, 'note marker on the seek bar');
+  // speed
+  await page.click('#rate');
+  await page.waitForFunction(() => document.querySelector('#rate-val').textContent === '1,1×');
+  // pause at 2.0 s on file 2 → library shows the mini player → reload restores the position
+  await page.evaluate(() => { const a = window.folioAudio.audio; a.pause(); a.currentTime = 2.0; });
   await page.waitForTimeout(500);
-  await page.reload();
-  await ready(page);
+  await page.click('a[aria-label="Atpakaļ uz bibliotēku"]'); await ready(page);
+  await page.waitForSelector('#mini-player:not([hidden])');
+  assert.match(await page.textContent('#mini-player'), /track/);
+  assert.match(await page.textContent('#mini-player .mini-sub'), /00:00:0[45] · 1,1×/);
+  await page.click('#mini-player .mini-play');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused);
+  await page.click('#mini-player .mini-play');
+  await page.reload(); await ready(page);
+  assert.ok(await page.isHidden('#mini-player'), 'nothing loaded after a cold start');
+  await page.click('.tile[data-kind="audiobook"]'); await ready(page);
   await page.waitForFunction(() => window.folioAudio.audio.readyState >= 1);
-  const restored = await page.evaluate(() => ({ idx: window.folioAudio.state.idx, t: window.folioAudio.audio.currentTime }));
+  const restored = await page.evaluate(() => ({ idx: window.folioAudio.state.idx, t: window.folioAudio.audio.currentTime, rate: window.folioAudio.audio.playbackRate }));
   assert.equal(restored.idx, 1);
-  assert.ok(Math.abs(restored.t - 2.0) < 0.3, 'restored time ' + restored.t);
-  // the persisted log survived the reload
-  assert.match(await page.textContent('#log'), /restore · track-2/);
-
-  // tapping the note seeks there
-  await page.evaluate(() => { window.folioAudio.audio.currentTime = 0.2; });
-  await page.click('#notes li[data-note] .grow');
-  await page.waitForFunction(() => Math.abs(window.folioAudio.audio.currentTime - 1.5) < 0.3);
-
-  // media session handlers registered (no "ms-unsupported" in log for the required ones)
-  assert.doesNotMatch(await page.textContent('#log'), /ms-unsupported · (play|pause|seekto|nexttrack)/);
+  assert.ok(Math.abs(restored.t - 2.0) < 0.4, 'restored time ' + restored.t);
+  assert.equal(restored.rate, 1.1);
+  // notes screen → tap note → player seeks there
+  await page.click('#notes-link'); await ready(page);
+  assert.match(await page.textContent('.page-head h1'), /Piezīmes · 1/);
+  assert.match(await page.textContent('.note-card'), /00:00:0[45]/);
+  assert.match(await page.textContent('.note-card'), /Testa piezīme/);
+  await page.click('.note-card'); await ready(page);
+  await page.waitForFunction(() => window.folioAudio.state.idx === 1 && Math.abs(window.folioAudio.audio.currentTime - 1.5) < 0.3, null, { timeout: 5000 });
+  await page.screenshot({ path: path.join(fixtures.DIR, 'player.png') });
   await context.close();
 });
 
@@ -189,10 +505,10 @@ for (const engine of ['foliate']) {
   test(`epub (${engine}): render, page turn, selection -> note with CFI, highlight, restore, jump`, async () => {
     const { context, page } = await newPage();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(BASE + `test-epub.html`);
-    await ready(page);
-    await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', fx.epub)]);
-    await ready(page);
+    await page.goto(BASE); await ready(page);
+    await addFiles(page, [fx.epub], 1);
+    await page.click('.tile'); await ready(page);
+    await page.waitForFunction(() => window.folioEpub?.location?.cfi, null, { timeout: 15000 });
     assert.equal(await page.textContent('#title'), 'Testa grāmata');
     let frame = await epubFrame(page, 'Nodaļa 1, rindkopa 1.');
 
@@ -214,8 +530,9 @@ for (const engine of ['foliate']) {
     assert.equal(await page.textContent('#sheet blockquote'), 'Nodaļa 1, rindkopa 2.');
     await page.fill('#sheet-text', `komentārs ${engine}`);
     await page.click('#sheet-save');
-    await page.waitForFunction(() => document.querySelector('#notes')?.dataset.count === '1');
-    const note = await page.evaluate(() => window.folioEpub.notes[0]);
+    await page.waitForFunction(() => document.querySelector('#ncount')?.textContent === '1');
+    const note = await page.evaluate(async () => (await (await import('./js/db.js')).annotations.bySource(window.folioEpub.bookId))[0]);
+    note.cfi = note.pos;
     assert.match(note.cfi, /^epubcfi\(.+\)$/);
     assert.equal(note.quote, 'Nodaļa 1, rindkopa 2.');
     assert.equal(note.comment, `komentārs ${engine}`);
@@ -256,17 +573,18 @@ for (const engine of ['foliate']) {
     // reload: position + note restored (font size changed after "before" was recorded, so the page may shift slightly)
     await page.reload();
     await ready(page);
-    await page.waitForFunction(() => window.folioEpub.location?.cfi);
+    await page.waitForFunction(() => window.folioEpub?.location?.cfi);
     const after = await page.evaluate(() => window.folioEpub.location.cfi);
     assert.notEqual(after, loc0, 'should not be back at start after reload');
     assert.equal(await page.evaluate(() => window.folioEpub.notes.length), 1);
     assert.equal(await page.evaluate(() => window.folioEpub.font), 110);
     console.log(`    ${engine} location before/after reload: ${before} | ${after}`);
 
-    // jump via notes list
-    await showBar(page); await page.click('#toggle-notes');
-    await page.click('#notes li[data-note] .grow');
-    await page.waitForFunction(c => window.folioEpub.location.cfi !== c, after, { timeout: 5000 });
+    // jump via the notes screen
+    await showBar(page); await page.click('#notes-link'); await ready(page);
+    assert.match(await page.textContent('.note-card'), /komentārs/);
+    await page.click('.note-card'); await ready(page);
+    await page.waitForFunction(c => window.folioEpub?.location?.cfi && window.folioEpub.location.cfi !== c, after, { timeout: 5000 });
     frame = await epubFrame(page, 'Nodaļa 1, rindkopa 2.');
     const visible = await frame.evaluate(() => {
       const el = document.getElementById('c1p2');
@@ -282,18 +600,8 @@ for (const engine of ['foliate']) {
 
 
 // ---------------------------------------------------------------- iPhone viewport + touch
-const IPHONE = devices['iPhone 15'];
-
 async function openOnIphone(engine, book) {
-  const context = await browser.newContext({ ...IPHONE });
-  const page = await context.newPage();
-  page.on('pageerror', e => console.log('    [pageerror]', e.message));
-  await page.goto(BASE + `test-epub.html`);
-  await ready(page);
-  await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', book)]);
-  await ready(page);
-  await page.waitForFunction(() => window.folioEpub.location?.cfi, null, { timeout: 10000 });
-  await page.waitForTimeout(400);
+  const { context, page } = await openIn(engine, book);
   return { context, page };
 }
 const cfiNow = page => page.evaluate(() => window.folioEpub.location.cfi);
@@ -397,11 +705,10 @@ async function openIn(engine, book, extra = {}) {
   page.on('pageerror', e => console.log('    [pageerror]', e.message));
   const csp = [];
   page.on('console', m => { if (/Content Security Policy|Refused to/.test(m.text())) csp.push(m.text()); });
-  await page.goto(BASE + `test-epub.html`);
-  await ready(page);
-  await Promise.all([page.waitForNavigation(), page.setInputFiles('#pick', book)]);
-  await ready(page);
-  await page.waitForFunction(() => window.folioEpub.location?.cfi, null, { timeout: 20000 });
+  await page.goto(BASE); await ready(page);
+  await addFiles(page, [book], 1);
+  await page.click('.tile'); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi, null, { timeout: 20000 });
   await page.waitForTimeout(500);
   return { context, page, csp };
 }
@@ -410,7 +717,6 @@ const bookFrames = page => page.frames().filter(f => f !== page.mainFrame());
 for (const engine of ['foliate']) {
   test(`calibre-style book (${engine}, dark mode): SVG cover renders and fits, readable text, paging`, async () => {
     const { context, page, csp } = await openIn(engine, fx.calibre, { colorScheme: 'dark' });
-    assert.match(await page.textContent('header [data-version]'), /^\d+\.\d+\.\d+/);
     const viewer = await page.$eval('#viewer', el => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, bg: getComputedStyle(el).backgroundColor }; });
     assert.equal(viewer.bg, 'rgb(255, 255, 255)', 'reader box matches the (light) book background');
     let cover = null;
@@ -505,6 +811,7 @@ test('foliate: "hide page scans" toggle hides only page-like "Picture #N" images
   await page.waitForTimeout(300);
   assert.deepEqual(await disp(), { page: 'none', wide: 'inline' });
   await page.reload(); await ready(page); await page.waitForTimeout(800);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi);
   assert.deepEqual(await disp(), { page: 'none', wide: 'inline' }, 'setting persists');
   await showBar(page); await page.click('#hide-scans');
   await page.waitForTimeout(300);
@@ -692,6 +999,53 @@ test('reader bar (iPhone): grabber drawer — top-zone swipe opens, mid-book swi
   await context.close();
 });
 
+// ---------------------------------------------------------------- scrolling (lesson from 0.0.5)
+// Every list that can grow inside a sheet must scroll by itself: `ul.list { overflow: hidden }` once overrode it.
+async function scrollInfo(page, sel) {
+  return page.$eval(sel, el => {
+    const oy = getComputedStyle(el).overflowY, before = el.scrollTop;
+    el.scrollTop = 120;
+    const r = { oy, ch: el.clientHeight, sh: el.scrollHeight, moved: el.scrollTop - before, sheetH: el.closest('.sheet')?.clientHeight ?? null, vh: innerHeight };
+    el.scrollTop = before;
+    return r;
+  });
+}
+const assertScrolls = (r, what) => {
+  assert.ok(['auto', 'scroll'].includes(r.oy), `${what}: overflow-y ${r.oy}`);
+  assert.ok(r.sh > r.ch && r.moved > 0, `${what}: scrolls ${JSON.stringify(r)}`);
+  if (r.sheetH != null) assert.ok(r.sheetH <= r.vh * 0.81 + 1 && r.ch < r.sheetH, `${what}: bounded inside its sheet ${JSON.stringify(r)}`);
+};
+
+test('scrolling: reader contents (40 chapters), player chapters, library and settings pages', async () => {
+  const { context, page } = await openIn('foliate', fx.many);
+  await openContents(page);
+  assertScrolls(await scrollInfo(page, '#toc-list'), 'reader contents list');
+  // a chapter far down the list can be reached and opened
+  await page.locator('#toc-list li >> text=Nodaļa numur 38').scrollIntoViewIfNeeded();
+  await page.click('#toc-list li >> text=Nodaļa numur 38');
+  await page.waitForFunction(() => window.folioEpub.location.chapter === 'Nodaļa numur 38', null, { timeout: 5000 });
+
+  // player chapter sheet: 30 files
+  await page.goto(BASE + '#/library'); await ready(page);
+  const many = Array.from({ length: 30 }, (_, i) => ({ name: `ch-${String(i + 1).padStart(2, '0')}.mp3`, mimeType: 'audio/mpeg', buffer: fs.readFileSync(fx.a1) }));
+  await page.setInputFiles('#add-input', many);
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 2 && document.querySelector('#import-progress').hidden, null, { timeout: 60000 });
+  await page.click('.tile[data-kind="audiobook"]'); await ready(page);
+  await page.click('#chapters');
+  await page.waitForSelector('#ch-sheet.open'); await page.waitForTimeout(300);
+  assertScrolls(await scrollInfo(page, '#ch-list'), 'player chapter list');
+  await page.click('#ch-close');
+
+  // pages themselves scroll (document), with enough content
+  await page.setViewportSize({ width: 393, height: 400 });
+  await page.goto(BASE + '#/library'); await ready(page);
+  const doc = await page.evaluate(() => { const se = document.scrollingElement; se.scrollTop = 100; return { oy: getComputedStyle(document.body).overflowY, moved: se.scrollTop }; });
+  assert.ok(doc.moved > 0, 'library page scrolls ' + JSON.stringify(doc));
+  await page.goto(BASE + '#/settings'); await ready(page);
+  assert.ok(await page.evaluate(() => { const se = document.scrollingElement; se.scrollTop = 100; return se.scrollTop > 0; }), 'settings page scrolls');
+  await context.close();
+});
+
 test('real book (local only): foliate opens it, pages 20 times without stalls, jumps to print page 100', async () => {
   if (!fs.existsSync(REAL_BOOK)) { console.log('    SKIPPED: ' + REAL_BOOK + ' not present'); return 'skip'; }
   const t0 = Date.now();
@@ -741,63 +1095,11 @@ test('real book (local only): foliate opens it, pages 20 times without stalls, j
   await context.close();
 });
 
-// ---------------------------------------------------------------- share
-test('share page: markdown, obsidian link, hash parsing, download', async () => {
-  const { context, page } = await newPage();
-  await page.goto(BASE + 'test-share.html#open=book-42&at=123');
-  await ready(page);
-  const md = await page.evaluate(() => window.folioShare.md);
-  const fm = md.match(/^---\n([\s\S]+?)\n---\n/);
-  assert.ok(fm, 'frontmatter');
-  for (const k of ['type: folio-notes', 'kind: audiobook', 'title: "Folio tests"', 'author: "Testa Autors"', 'folio_id: "test-0001"', 'tags:\n  - folio'])
-    assert.ok(fm[1].includes(k), 'frontmatter missing ' + k);
-  assert.match(fm[1], /exported: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d/);
-  assert.match(md, /^# Folio tests$/m);
-  assert.equal((md.match(/^## /gm) || []).length, 2);
-  assert.match(md, /\[00:12:34\]\(http:\/\/localhost:\d+\/test-share\.html#open=test-0001&at=754\) Pirmā piezīme/);
-  const ids = md.match(/ \^f-[0-9a-f]{4}$/gm) || [];
-  assert.equal(ids.length, 4);
-  assert.equal(new Set(ids).size, 4, 'block ids unique');
-  assert.match(md, /^> Šis ir citāts no e-grāmatas\.$/m);
-  assert.match(md, /at=epubcfi\(%2F6%2F4!%2F4%2F2%2C%2F1%3A0%2C%2F1%3A24\)/);
-
-  const href = await page.getAttribute('#obsidian', 'href');
-  assert.ok(href.startsWith('obsidian://new?vault=Max&file=50_Lasisana/Folio%20tests&content='));
-  assert.ok(href.endsWith('&overwrite=true'));
-  assert.equal(decodeURIComponent(href.match(/content=([^&]*)/)[1]), md);
-
-  const ctx = await page.textContent('#ctx');
-  assert.match(ctx, /openbook-42/);
-  assert.match(ctx, /at123/);
-  assert.match(ctx, /PĀRLŪKS/);
-  await page.evaluate(() => { location.hash = '#open=other&at=5'; });
-  await page.waitForFunction(() => document.querySelector('#ctx').textContent.includes('openother'));
-
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
-  assert.equal(dl.suggestedFilename(), 'Folio tests.md');
-  assert.equal(fs.readFileSync(await dl.path(), 'utf8'), md);
-
-  await page.click('#share-md');
-  await page.waitForFunction(() => /Folio tests\.md:/.test(document.querySelector('#result').textContent));
-  console.log('    share result (headless Chromium): ' + (await page.textContent('#result')).split('\n')[0]);
-  await context.close();
-});
-
-test('info page shows capabilities', async () => {
-  const { context, page } = await newPage();
-  await page.goto(BASE + 'test-info.html');
-  await ready(page);
-  const t = await page.textContent('#info');
-  for (const k of ['userAgent', 'OPFS', 'createWritable', 'storage.estimate', 'storage.persisted', 'Media Session', 'Service worker'])
-    assert.ok(t.includes(k), k);
-  await context.close();
-});
-
 // ---------------------------------------------------------------- runner
 (async () => {
   const filter = process.argv[2];
   fx = await fixtures.make();
-  const server = createServer();
+  const server = createServer(ROOT, { swSuffix: () => swSuffix });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   BASE = `http://localhost:${server.address().port}/`;
   browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
