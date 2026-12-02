@@ -1,4 +1,4 @@
-# Folio · fāze 5
+# Folio · fāze 6
 
 Personīga lasīšanas un klausīšanās lietotne iPhone tālrunim (PWA, instalē caur Safari → “Pievienot sākuma ekrānam”). Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu, darbojas bezsaistē.
 
@@ -27,14 +27,18 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `js/note-sheet.js` – kopīgās piezīmes lapas daļas: birkas (#ideja #citāts #darbam + “+ cita”), grāmatas piezīmes lapa (citāts, komentārs, birkas, dzēst), darbību lapa.
 - `js/export.js` – vienas grāmatas piezīmju eksports: Obsidian Markdown (`Autors – Nosaukums.md` mapē `50_Lasisana/…`, frontmatter, nodaļas, saites atpakaļ uz vietu, bloku id `^f-xxxx`), JSON, `obsidian://new` saite, kopīgošana (iOS kopīgošanas lapa) vai lejupielāde.
 - `js/backup.js` – pilna rezerves kopija (viens JSON: avoti bez failiem, visas piezīmes arī dzēstās, iestatījumi), imports ar apvienošanu (jaunākā versija uzvar, atkārtots imports neko nemaina), “trūkst faila” ieraksti un to piesaiste, kad grāmatu pievieno vēlreiz, atgādinājuma loģika.
+- `js/theme.js` – lietotnes tēma Auto/Gaiša/Tumša (`<html data-theme>`, statusa joslas krāsa `theme-color`; izvēle arī `localStorage`, lai pirmais kadrs jau ir pareizā krāsā).
 - `js/epub-foliate.js` – foliate-js adapteris: tēmas (Gaiša/Sēpija/Tumša), rindstarpa, malas, izcēlumi, lapu pāršķiršana (īsa pāršķiršanas laikā pieskāriens tiek ielikts rindā; lielas nodaļas ielādes laikā – nē, statusā “Ielādē…”).
+- `icons/` – ikonas: `icon-192/512` (any), `icon-maskable-192/512` (Android/Chromium, attēls drošajā 80 % aplī), `apple-touch-icon` 180/167/152/120 (iPhone/iPad), `favicon-32`.
 - `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi; nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
 
-Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc sistēmas iestatījuma.
+Dizains: `makets/project` (apstiprināts). Gaišais un tumšais režīms pēc sistēmas iestatījuma vai Iestatījumi → Izskats. Pieejamība: katrai pogai ir nosaukums, pieskāriena laukums ≥ 44 × 44 px (šaurākām pogām – neredzams paplašinājums), teksta kontrasts ≥ 4,5:1 abās tēmās (tāpēc zilā/sarkanā ir nedaudz tumšāka nekā iOS noklusējuma), redzams fokusa rāmis, “Samazināt kustību” atslēdz animācijas. Tests `accessibility:` to pārbauda visos ekrānos un lapās.
 
 ## Lietošana
 
 - **Pievienot**: “+” bibliotēkā. Pirmajā reizē lietotne lūdz pastāvīgu krātuvi.
+- **Tastatūra** (iPad/Mac/PC): lasītājā ←/→, ↑/↓, PageUp/PageDown, atstarpe (Shift+atstarpe – atpakaļ) šķir lapas, N – piezīme (iezīmētajam tekstam vai šai lapai); atskaņotājā atstarpe – atskaņot/pauze, ← 15 s atpakaļ, → 30 s uz priekšu, N – piezīme; Esc aizver jebkuru lapu.
+- **Kļūdas**: ja krātuve pilna vai fails nav nolasāms, bibliotēkā paliek kartīte “Neizdevās pievienot” (citi faili tiek pievienoti, pusē palikušais izdzēsts); ja grāmatas fails pazudis (iOS to izdzēsa), lasītājs/atskaņotājs rāda “Fails nav atrasts” ar saiti uz piezīmēm. Iestatījumos aizņemtā vieta ar % un brīdinājums no 80 %.
 - **Dzēst**: ilgi turi vāku (datorā – labā poga) → “Dzēst”. Piezīmes paliek, ja vien neatzīmē “Dzēst arī piezīmes”.
 - **Meklēt/filtrēt**: meklē nosaukumos un autoros, kā arī piezīmēs (komentārs, citāts, `#birka`) – bez garumzīmēm un reģistra; sadaļa “Piezīmes” ved uz vietu grāmatā vai atskaņotājā. Visi/Grāmatas/Audio/Video.
 - **Eksports**: piezīmju ekrāns → “Eksportēt uz Obsidian” (kopīgošanas lapa → “Saglabāt failos”), “JSON”, “Atvērt Obsidian” (krātuves nosaukums iestatījumos, noklusēti `Max`; ja saite > 60 KB – piedāvā kopīgot failu), “Kopēt”.
@@ -48,6 +52,18 @@ Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc si
 - [ ] Aizver lietotni pilnībā, atver vēlreiz: vai viss saglabājies (faili, pozīcijas, piezīmes)?
 - [ ] Lidmašīnas režīmā: vai lietotne atveras, grāmata atveras, audio skan?
 - [ ] Iestatījumi: “Pastāvīga krātuve” – Jā/Nē? Tumšais režīms (sistēmas iestatījums) izskatās labi?
+
+## Fāze 6 (pulēšana) – pārbaude iPhone
+
+- [ ] Izdzēs Folio no sākuma ekrāna un instalē no jauna: vai ikona ir asa (bez melnām malām), nosaukums “Folio”? (iPad, ja ir: arī tur.)
+- [ ] Iestatījumi → Izskats: Gaiša / Tumša / Auto. Vai visi ekrāni (bibliotēka, piezīmes, atskaņotājs, iestatījumi, lapas no apakšas) maina krāsas un statusa josla augšā arī? Aizver lietotni pilnībā un atver: vai izvēle paliek un nav balta/melna uzzibsnījuma? Grāmatas lapas krāsa (Aa) paliek sava.
+- [ ] Auto + iPhone Vadības centrā pārslēdz tumšo režīmu, lietotnei esot atvērtai: vai pārslēdzas uzreiz?
+- [ ] Ja ir Bluetooth tastatūra vai iPad ar tastatūru: lasītājā bultas/atstarpe/PageDown šķir lapas, N atver piezīmi, Esc aizver; atskaņotājā atstarpe, ←/→. Tab rāda zilu fokusa rāmi.
+- [ ] Iestatījumi → Pieejamība → Kustība → “Samazināt kustību”: lapas no apakšas parādās bez slīdēšanas.
+- [ ] Iestatījumi → Pieejamība → Teksta lielums (lielāks): vai teksts nekur netiek nogriezts?
+- [ ] VoiceOver (ja vēlies): bibliotēkā pogas nolasa saprotami (“Pievienot failus”, “Iestatījumi…”, vāki ar nosaukumiem).
+- [ ] Iestatījumi → Krātuve: “Izmantots … no … · N %” un josla; “Pastāvīga krātuve” Jā/Nē.
+- [ ] Mēģini pievienot nederīgu failu (piem. PDF vai bojātu EPUB): saprotams paziņojums latviski.
 
 ## Fāze 5 (eksports, rezerves kopija) – pārbaude iPhone
 

@@ -1,8 +1,10 @@
 // App shell: hash router, service worker + update notice, mini player.
 // Routes:  #/library   #/book/<id>[?at=<cfi>]   #/audio/<id>[?at=<file>:<sec>]   #/notes/<id>   #/settings
-import { $ } from './ui.js';
+import { $, esc, describeError } from './ui.js';
 import { engine } from './audio-engine.js';
 import * as mini from './screens/mini-player.js';
+import { settings } from './db.js';
+import { initTheme } from './theme.js';
 
 const routes = {
   library: () => import('./screens/library.js'),
@@ -44,9 +46,12 @@ async function render() {
   try {
     current.cleanup = await mod.mount(el, r);
   } catch (e) {
-    console.error(e);
-    el.innerHTML = `<div class="empty"><h2>Kļūda</h2><p class="muted"></p><a class="btn" href="#/library">Uz bibliotēku</a></div>`;
-    el.querySelector('p').textContent = e.message;
+    if (e?.name === 'FolioError') console.warn(e.code, e.message); else console.error(e); // expected states only warn
+    el.className = 'screen screen-error'; // app colours, not the reader's page
+    const d = describeError(e), notes = e.sourceId ? `#/notes/${encodeURIComponent(e.sourceId)}` : null;
+    el.innerHTML = `<div class="empty error-state" id="error-state" role="alert" data-code="${d.code}">
+      <div class="empty-icon" aria-hidden="true">!</div><h2>${esc(d.title)}</h2><p>${esc(d.text)}</p>
+      <a class="btn primary" href="#/library">Uz bibliotēku</a>${notes ? `<a class="btn" href="${notes}" id="error-notes">Piezīmes</a>` : ''}</div>`;
   }
   if (my === seq) { document.body.dataset.readyHash = location.hash; document.body.dataset.ready = '1'; }
 }
@@ -77,6 +82,7 @@ async function registerSW() {
   window.folioSW = reg;
 }
 
+initTheme(settings);
 mini.init($('#mini-player'));
 render();
 registerSW();

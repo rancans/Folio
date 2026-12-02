@@ -173,6 +173,7 @@ export const DEFAULTS = {
   lastBackupAt: null,       // phase 5: last full backup (ISO)
   backupBannerUntil: null,  // phase 5: reminder dismissed until (ISO)
   audioRate: 1,
+  appTheme: 'auto',         // phase 6: 'auto' (system) | 'light' | 'dark' – the app; the book page has readerTheme
 };
 export const settings = {
   async get(key) {

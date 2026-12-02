@@ -1,4 +1,4 @@
-// Shared UI helpers: bottom sheet, toast, formatting, clipboard, SW registration.
+// Shared UI helpers: toast, confirmation sheet, formatting, clipboard, icons.
 import { VERSION } from './version.js';
 export { VERSION };
 
@@ -26,46 +26,27 @@ export function fmtBytes(n) {
 let toastTimer;
 export function toast(msg, ms = 2200) {
   let el = $('.toast');
-  if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.append(el); }
+  if (!el) { el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite'); document.body.append(el); }
   el.textContent = msg; el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
-/**
- * Bottom sheet with a textarea. Resolves with the entered text, or null if cancelled.
- */
-export function openSheet({ title = 'Piezīme', quote = '', text = '', placeholder = 'Tava piezīme…' } = {}) {
-  let back = $('#sheet-backdrop'), sheet = $('#sheet');
-  if (!sheet) {
-    back = document.createElement('div'); back.id = 'sheet-backdrop'; back.className = 'sheet-backdrop';
-    sheet = document.createElement('div'); sheet.id = 'sheet'; sheet.className = 'sheet';
-    sheet.setAttribute('role', 'dialog');
-    sheet.innerHTML = `<div class="grab"></div><h3></h3><blockquote hidden></blockquote>
-      <textarea id="sheet-text"></textarea>
-      <div class="row"><button id="sheet-cancel" type="button">Atcelt</button><span class="grow"></span>
-      <button id="sheet-save" class="primary" type="button">Saglabāt</button></div>`;
-    document.body.append(back, sheet);
-  }
-  sheet.querySelector('h3').textContent = title;
-  const bq = sheet.querySelector('blockquote');
-  bq.hidden = !quote; bq.textContent = quote;
-  const ta = sheet.querySelector('textarea');
-  ta.value = text; ta.placeholder = placeholder;
-  back.classList.add('open'); sheet.classList.add('open');
-  setTimeout(() => ta.focus(), 50);
-  return new Promise(resolve => {
-    const done = v => {
-      back.classList.remove('open'); sheet.classList.remove('open');
-      $('#sheet-save').onclick = $('#sheet-cancel').onclick = back.onclick = null;
-      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-      ta.blur();
-      resolve(v);
-    };
-    $('#sheet-save').onclick = () => done(ta.value);
-    $('#sheet-cancel').onclick = () => done(null);
-    back.onclick = () => done(null);
-  });
+// ---------- errors the owner can act on (phase 6) ----------
+/** an error with a code: 'missing' (the file is not on this device), 'nosource' (no such book) */
+export class FolioError extends Error {
+  constructor(code, message, extra = {}) { super(message); this.name = 'FolioError'; this.code = code; Object.assign(this, extra); }
+}
+export const isQuota = e => e?.name === 'QuotaExceededError' || e?.code === 'quota' || /quota|no space|disk is full/i.test(e?.message ?? '');
+/** {code, title, text} in Latvian for an error */
+export function describeError(e) {
+  if (isQuota(e)) return { code: 'quota', title: 'Krātuve ir pilna',
+    text: 'iPhone neļauj Folio saglabāt vairāk. Izdzēs kādu izlasītu grāmatu vai noklausītu audiogrāmatu (piezīmes paliek) un mēģini vēlreiz. Aizņemto vietu redz Iestatījumos.' };
+  if (e?.code === 'missing' || e?.name === 'NotFoundError') return { code: 'missing', title: 'Fails nav atrasts',
+    text: 'Šī faila vairs nav šajā ierīcē – iespējams, iOS to izdzēsa, jo krātuve nav pastāvīga. Pievieno to pašu failu vēlreiz: piezīmes un vieta saglabāsies.' };
+  if (e?.code === 'nosource') return { code: 'nosource', title: 'Nav atrasts', text: 'Tas ir izdzēsts vai saite nav pareiza.' };
+  if (e?.code === 'corrupt') return { code: 'corrupt', title: 'Failu nevar atvērt', text: 'Fails ir bojāts vai nav EPUB/audio formātā.' };
+  return { code: 'error', title: 'Kaut kas nogāja greizi', text: e?.message || String(e) };
 }
 
 export async function copyText(text) {
@@ -102,7 +83,10 @@ export function confirmSheet({ title, text = '', confirm = 'Labi', danger = fals
   document.body.append(back, sheet);
   requestAnimationFrame(() => sheet.classList.add('open'));
   return new Promise(resolve => {
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(false); } };
+    document.addEventListener('keydown', onKey, true);
     const done = ok => {
+      document.removeEventListener('keydown', onKey, true);
       const checked = !!sheet.querySelector('#confirm-check')?.checked;
       sheet.classList.remove('open'); back.remove();
       setTimeout(() => sheet.remove(), 250);

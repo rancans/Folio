@@ -58,7 +58,7 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
-  assert.equal(v1, '0.4.0');
+  assert.equal(v1, '0.5.0');
 });
 
 test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
@@ -82,7 +82,7 @@ test('offline: SW precaches the app; library, a stored book and the player load 
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
   await page.goto(BASE + '#/settings'); await ready(page);
-  assert.equal(await page.textContent('#version'), '0.4.0');
+  assert.equal(await page.textContent('#version'), '0.5.0');
   await context.close();
 });
 
@@ -396,7 +396,7 @@ test('library: dark mode renders with the dark tokens', async () => {
     add: getComputedStyle(document.querySelector('#add-btn')).backgroundColor,
     seg: getComputedStyle(document.querySelector('[data-filter="all"]')).backgroundColor,
   }));
-  assert.deepEqual(c, { bg: 'rgb(0, 0, 0)', text: 'rgb(255, 255, 255)', card: 'rgb(28, 28, 30)', add: 'rgb(10, 132, 255)', seg: 'rgb(99, 99, 102)' });
+  assert.deepEqual(c, { bg: 'rgb(0, 0, 0)', text: 'rgb(255, 255, 255)', card: 'rgb(28, 28, 30)', add: 'rgb(0, 112, 224)', seg: 'rgb(99, 99, 102)' }); // 0.5.0: the fill under white text is #0070E0 (contrast ≥ 4.5)
   await noToast(page); await page.screenshot({ path: path.join(fixtures.DIR, 'library-dark.png') });
   const { context: c2, page: p2 } = await appPage({ colorScheme: 'light' });
   await gotoApp(p2);
@@ -424,7 +424,7 @@ test('settings: storage, persisted status, version, furthest threshold saved', a
   assert.match(await page.textContent('#usage'), /no/);
   assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
   assert.equal(await page.textContent('#backend'), 'OPFS');
-  assert.equal(await page.textContent('#version'), '0.4.0');
+  assert.equal(await page.textContent('#version'), '0.5.0');
   assert.equal(await page.inputValue('#furthest'), '60');
   await page.fill('#furthest', '120');
   await page.press('#furthest', 'Enter');
@@ -1877,7 +1877,7 @@ test('backup: export everything → wipe → import restores 100%; twice adds no
   assert.match(file.name, /^folio-rezerve-\d{4}-\d\d-\d\d\.json$/);
   const data = JSON.parse(file.text);
   assert.deepEqual(Object.keys(data), ['format', 'schemaVersion', 'appVersion', 'exportedAt', 'sources', 'annotations', 'settings']);
-  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.4.0']);
+  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.5.0']);
   assert.equal(data.sources.length, 2);
   for (const s of data.sources) assert.ok(!('coverBlob' in s) && !('fileIds' in s), 'metadata only');
   const au = data.sources.find(s => s.kind === 'audiobook');
@@ -2032,6 +2032,396 @@ test('library search finds notes (comment, quote, tags; without diacritics) and 
   await page.click('.note-hit[data-note="s1"]'); await ready(page);
   await page.waitForFunction(() => window.folioEpub?.location?.cfi);
   assert.ok(await frameEval(page, () => { const el = document.getElementById('c1p3'); const x = el.getBoundingClientRect().left + frameElement.getBoundingClientRect().left; return x >= -5 && x < parent.innerWidth; }));
+  await context.close();
+});
+
+// ---------------------------------------------------------------- 0.5.0: polish (phase 6)
+/**
+ * In-page accessibility audit of what is visible now: every control has a name and a ≥ 44×44 px hit area
+ * (measured by hit-testing, so an invisible ::before that enlarges a slim control counts), and text has
+ * contrast ≥ 4.5 (≥ 3 for large text) against the background actually behind it.
+ */
+const a11yAudit = (page, { skip = [] } = {}) => page.evaluate(skip => {
+  const out = [];
+  const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 }; };
+  const over = (top, bot) => ({ r: top.r * top.a + bot.r * (1 - top.a), g: top.g * top.a + bot.g * (1 - top.a), b: top.b * top.a + bot.b * (1 - top.a), a: 1 });
+  const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  function bgOf(el) {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.backgroundImage !== 'none' && !/gradient/.test(cs.backgroundImage)) return null; // image: unknown
+      const c = parse(cs.backgroundColor);
+      if (c && c.a > 0) { layers.push(c); if (c.a >= 1) break; }
+    }
+    let bg = { r: 255, g: 255, b: 255, a: 1 };
+    if (!layers.length || layers.at(-1).a < 1) bg = parse(getComputedStyle(document.body).backgroundColor) ?? bg;
+    for (const l of layers.reverse()) bg = over(l, bg);
+    return bg;
+  }
+  const visible = el => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return false;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || +cs.opacity === 0) return false;
+    const cx = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), cy = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+    const hit = document.elementFromPoint(cx, cy);
+    return !!hit && (el.contains(hit) || hit.contains(el));
+  };
+  const label = el => (el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') && document.getElementById(el.getAttribute('aria-labelledby'))?.textContent) ||
+    [...(el.labels ?? [])].map(l => l.textContent).join(' ') || (el.matches('input, textarea') ? el.placeholder : '') || el.textContent || el.title || el.querySelector('img')?.alt || '').trim();
+  const desc = el => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''} “${(label(el) || '').slice(0, 30)}”`;
+  const owns = (el, x, y) => { const h = document.elementFromPoint(x, y); return !!h && el.contains(h); };
+  for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=button], [tabindex]:not([tabindex="-1"])')) {
+    if (skip.some(s => el.matches(s)) || el.disabled || !visible(el)) continue;
+    if (!label(el)) out.push('no name: ' + desc(el));
+    if (el.matches('input[type=range]')) continue; // a slider is as wide as the screen; its thumb is the target
+    // a switch or checkbox whose whole row (its <label>) is the target
+    if ([...(el.labels ?? [])].some(l => { const r = l.getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; })) continue;
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const h = r.height >= 44 - 0.5 || (owns(el, cx, cy - 21.5) && owns(el, cx, cy + 21.5));
+    const w = r.width >= 44 - 0.5 || (owns(el, cx - 21.5, cy) && owns(el, cx + 21.5, cy));
+    if (!h || !w) out.push(`small target ${Math.round(r.width)}×${Math.round(r.height)}: ${desc(el)}`);
+  }
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const seen = new Set();
+  for (let n; (n = walker.nextNode());) {
+    const el = n.parentElement;
+    if (!el || seen.has(el) || !n.textContent.trim() || el.closest('svg, [aria-hidden="true"], .cover, .tile .cover, script, style, noscript') || skip.some(s => el.closest(s))) continue;
+    seen.add(el);
+    if (!visible(el) && !visible(el.closest('button, a, .cell, div') ?? el)) continue;
+    if (el.closest('button:disabled')) continue;
+    const cs = getComputedStyle(el);
+    const fg = parse(cs.color), bg = bgOf(el);
+    if (!fg || !bg) continue;
+    let op = 1; for (let e = el; e; e = e.parentElement) op *= +getComputedStyle(e).opacity;
+    const c = ratio(over({ ...fg, a: fg.a * op }, bg), bg);
+    const size = parseFloat(cs.fontSize), bold = +cs.fontWeight >= 700;
+    const need = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
+    if (c < need - 0.005) out.push(`contrast ${c.toFixed(2)} < ${need}: ${desc(el)} “${n.textContent.trim().slice(0, 30)}” ${cs.color} on rgb(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)})`);
+  }
+  return [...new Set(out)];
+}, skip);
+
+test('accessibility: names, 44 px targets and text contrast on every screen and sheet (light + dark), focus ring, reduced motion', async () => {
+  const report = {};
+  const check = async (page, where, opts) => { const r = await a11yAudit(page, opts); if (r.length) report[where] = r; };
+  for (const scheme of ['light', 'dark']) {
+    const { context, page } = await appPage({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await gotoApp(page);
+    await check(page, `${scheme}: empty library`);
+    await addFiles(page, [fx.prose], 1);
+    await addFiles(page, [fx.chBoth], 2);
+    const ids = await page.evaluate(async () => {
+      const { sources, annotations, settings } = await import('./js/db.js');
+      const all = await sources.all(), book = all.find(s => s.kind === 'ebook'), audio = all.find(s => s.kind === 'audiobook');
+      await annotations.add({ sourceId: book.id, type: 'note', pos: 'epubcfi(/6/4!/4/2)', quote: 'Q', comment: 'Komentārs', tags: ['ideja'], chapter: 'Chapter 1' });
+      await annotations.add({ sourceId: audio.id, type: 'note', pos: { file: 0, t: 3 }, comment: 'Audio komentārs', tags: ['darbam'] });
+      await settings.set('lastBackupAt', new Date(Date.now() - 40 * 86400000).toISOString());
+      return { book: book.id, audio: audio.id };
+    });
+    await page.reload(); await ready(page);
+    assert.ok(await page.$('#backup-banner'));
+    await check(page, `${scheme}: library + banner`);
+    await page.fill('#search', 'koment'); await page.waitForSelector('.note-hit');
+    await check(page, `${scheme}: search`);
+    await page.fill('#search', '');
+    // long press → delete confirmation; Esc closes it
+    await page.dispatchEvent('.tile', 'contextmenu');
+    await page.waitForSelector('#confirm-sheet.open'); await page.waitForTimeout(300);
+    await check(page, `${scheme}: delete sheet`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#confirm-sheet.open'));
+    await gotoApp(page, '#/settings');
+    await check(page, `${scheme}: settings`);
+    await page.evaluate(() => scrollTo(0, 99999));
+    await check(page, `${scheme}: settings (end)`);
+    await gotoApp(page, '#/notes/' + ids.book);
+    await check(page, `${scheme}: notes (book)`);
+    await gotoApp(page, '#/notes/' + ids.audio);
+    await check(page, `${scheme}: notes (audio)`);
+    for (const theme of ['light', 'sepia', 'dark']) {
+      await page.evaluate(t => import('./js/db.js').then(m => m.settings.set('readerTheme', t)), theme);
+      await gotoApp(page, '#/book/' + ids.book);
+      await page.waitForFunction(() => window.folioEpub?.location?.cfi); await page.waitForTimeout(300);
+      await check(page, `${scheme}: reader ${theme}`);
+    }
+    await openAa(page);
+    await check(page, `${scheme}: reader Aa`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#aa-sheet.open'));
+    await showBar(page); await page.click('#toc-btn'); await page.waitForSelector('#toc-sheet.open'); await page.waitForTimeout(300);
+    await check(page, `${scheme}: reader contents`);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('n');
+    await page.waitForSelector('#book-note-sheet.open'); await page.waitForTimeout(300);
+    await check(page, `${scheme}: book note sheet`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#book-note-sheet'));
+    await gotoApp(page, '#/audio/' + ids.audio);
+    await check(page, `${scheme}: player`);
+    for (const id of ['rate', 'sleep', 'chapters', 'note']) {
+      await page.click('#' + id); await page.waitForSelector('.screen-audio .sheet.open'); await page.waitForTimeout(300);
+      await check(page, `${scheme}: player ${id} sheet`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.screen-audio .sheet.open'));
+    }
+    await page.click('#play'); await page.waitForFunction(() => !window.folioAudio.audio.paused);
+    await gotoApp(page, '#/library');
+    await page.waitForSelector('#mini-player:not([hidden])');
+    await check(page, `${scheme}: library + mini player`);
+    await page.evaluate(() => window.folioAudio.audio.pause());
+    if (scheme === 'light') {
+      // keyboard focus is visible: a 2 px accent outline
+      await page.keyboard.press('Tab');
+      const ring = await page.evaluate(() => { const el = document.activeElement, cs = getComputedStyle(el); return { visible: el.matches(':focus-visible'), style: cs.outlineStyle, width: parseFloat(cs.outlineWidth) }; });
+      assert.ok(ring.visible && ring.style === 'solid' && ring.width >= 2, JSON.stringify(ring));
+      // reduced motion: sheets do not slide
+      assert.equal(await page.evaluate(() => { const d = document.createElement('div'); d.className = 'sheet'; document.body.append(d); const t = getComputedStyle(d).transitionDuration; d.remove(); return t; }), '1e-05s');
+    }
+    await context.close();
+  }
+  if (Object.keys(report).length) console.log(JSON.stringify(report, null, 1));
+  assert.deepEqual(report, {});
+});
+
+test('PWA audit: manifest complete, icons (any + maskable, Apple sizes) real and right size, theme-color light/dark, starts offline, no console errors', async () => {
+  const { context, page } = await appPage();
+  const problems = [];
+  page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(`${m.type()}: ${m.text()}`); });
+  page.on('pageerror', e => problems.push('pageerror: ' + e.message));
+  await gotoApp(page);
+  const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+  for (const k of ['name', 'short_name', 'description', 'id', 'start_url', 'scope', 'display', 'background_color', 'theme_color', 'lang', 'icons']) assert.ok(m[k], 'manifest.' + k);
+  assert.equal(m.display, 'standalone');
+  assert.ok(m.short_name.length <= 12);
+  const has = (purpose, size) => m.icons.some(i => (i.purpose ?? 'any').split(' ').includes(purpose) && i.sizes === size);
+  for (const p of ['any', 'maskable']) for (const sz of ['192x192', '512x512']) assert.ok(has(p, sz), `${p} ${sz} icon`);
+  // the page links what iOS needs
+  const head = await page.evaluate(() => ({
+    manifest: document.querySelector('link[rel=manifest]')?.href,
+    apple: [...document.querySelectorAll('link[rel=apple-touch-icon]')].map(l => ({ href: l.getAttribute('href'), sizes: l.getAttribute('sizes') })),
+    icons: [...document.querySelectorAll('link[rel=icon]')].map(l => ({ href: l.getAttribute('href'), sizes: l.getAttribute('sizes') })),
+    themes: [...document.querySelectorAll('meta[name=theme-color]')].map(x => [x.media, x.content]),
+    viewport: document.querySelector('meta[name=viewport]')?.content, lang: document.documentElement.lang,
+    title: document.title, description: document.querySelector('meta[name=description]')?.content,
+    capable: document.querySelector('meta[name=apple-mobile-web-app-capable]')?.content,
+  }));
+  assert.ok(head.manifest && head.title && head.description && head.lang === 'lv' && head.capable === 'yes');
+  assert.match(head.viewport, /width=device-width/); assert.match(head.viewport, /viewport-fit=cover/);
+  assert.deepEqual(head.themes, [['(prefers-color-scheme: light)', '#F2F2F7'], ['(prefers-color-scheme: dark)', '#000000']]);
+  assert.deepEqual(head.apple.filter(a => a.sizes).map(a => a.sizes).sort(), ['120x120', '152x152', '167x167', '180x180']);
+  // every icon exists, decodes, has the declared size, no transparency (iOS paints it black); maskable keeps
+  // its artwork inside the 80 % safe circle
+  const all = [...m.icons.map(i => ({ href: i.src, sizes: i.sizes, purpose: i.purpose })), ...head.apple, ...head.icons];
+  for (const ic of all) {
+    const info = await page.evaluate(async ({ href, purpose }) => {
+      const r = await fetch(href); if (!r.ok) return { status: r.status };
+      const bmp = await createImageBitmap(await r.blob());
+      const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+      const d = g.getImageData(0, 0, bmp.width, bmp.height).data, w = bmp.width;
+      let opaque = true, outside = 0;
+      const bg = [d[0], d[1], d[2]];
+      for (let y = 0; y < bmp.height; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (d[i + 3] < 255) opaque = false;
+        const dx = x + 0.5 - w / 2, dy = y + 0.5 - w / 2;
+        if (purpose === 'maskable' && Math.hypot(dx, dy) > w * 0.4 && Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 24) outside++;
+      }
+      return { status: r.status, size: `${bmp.width}x${bmp.height}`, opaque, outside };
+    }, ic);
+    assert.equal(info.status, 200, ic.href);
+    if (ic.sizes) assert.equal(info.size, ic.sizes, ic.href);
+    assert.ok(info.opaque, 'opaque: ' + ic.href);
+    assert.equal(info.outside, 0, 'maskable artwork outside the safe zone: ' + ic.href);
+  }
+  // installable in Chromium's eyes: the manifest parses and the SW controls the page
+  const parsed = await (await context.newCDPSession(page)).send('Page.getAppManifest');
+  assert.deepEqual(parsed.errors, []);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload(); await ready(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
+  // a cold start offline (start_url) shows the library
+  await context.setOffline(true);
+  await page.goto(new URL(m.start_url, BASE).href); await ready(page);
+  assert.ok(await page.$('#empty'));
+  await context.setOffline(false);
+  // a walk through every screen logs nothing
+  await addFiles(page, [fx.prose], 1); await addFiles(page, [fx.chBoth], 2);
+  const ids = await page.evaluate(async () => { const all = await (await import('./js/db.js')).sources.all(); return all.map(s => [s.kind, s.id]); });
+  for (const [kind, id] of ids) {
+    await gotoApp(page, (kind === 'ebook' ? '#/book/' : '#/audio/') + id);
+    if (kind === 'ebook') await page.waitForFunction(() => window.folioEpub?.location?.cfi);
+    await gotoApp(page, '#/notes/' + id);
+  }
+  await gotoApp(page, '#/settings'); await gotoApp(page, '#/library');
+  await page.waitForTimeout(300);
+  // known and intended: book iframes need allow-scripts + allow-same-origin for WebKit event listeners; the CSP
+  // (script-src 'self', inherited by the blob: frames) is what stops scripts inside books (see index.html)
+  assert.deepEqual(problems.filter(p => !/allow-scripts and allow-same-origin/.test(p)), []);
+  await context.close();
+});
+
+const bodyBg = page => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const metaColors = page => page.$$eval('meta[name=theme-color]', ms => ms.map(m => m.content));
+test('theme: Auto / Gaiša / Tumša in settings overrides the system on every screen, survives a restart, status bar colour follows', async () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  const blocks = [...css.matchAll(/:root(?::not\(\[data-theme="light"\]\)|\[data-theme="dark"\]) \{([^}]*)\}/g)].map(b => b[1].replace(/\/\*.*?\*\//g, '').replace(/\s+/g, ' ').trim()).filter(b => b.includes('--bg'));
+  assert.equal(blocks.length, 2); assert.equal(blocks[0], blocks[1], 'the two dark token blocks are the same');
+  const { context, page } = await appPage({ colorScheme: 'dark' });
+  await gotoApp(page);
+  assert.equal(await bodyBg(page), 'rgb(0, 0, 0)', 'Auto follows the system (dark)');
+  await addFiles(page, [fx.chBoth], 1);
+  const id = await page.getAttribute('.tile', 'data-id');
+  await gotoApp(page, '#/settings');
+  assert.deepEqual(await page.$$eval('#app-theme button', bs => bs.map(b => [b.textContent, b.getAttribute('aria-pressed')])), [['Auto', 'true'], ['Gaiša', 'false'], ['Tumša', 'false']]);
+  await page.click('[data-app-theme="light"]');
+  assert.equal(await bodyBg(page), 'rgb(242, 242, 247)');
+  assert.deepEqual(await metaColors(page), ['#F2F2F7', '#F2F2F7']);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'settings-theme-light.png') });
+  // the first paint after a restart already has it (localStorage), and the setting is stored
+  await page.goto(BASE + '#/library');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'light');
+  await ready(page);
+  assert.equal(await page.evaluate(() => import('./js/db.js').then(m => m.settings.get('appTheme'))), 'light');
+  for (const h of ['#/library', '#/notes/' + id, '#/audio/' + id, '#/settings']) { await gotoApp(page, h); assert.equal(await bodyBg(page), 'rgb(242, 242, 247)', h); }
+  // Tumša on a light system
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.click('[data-app-theme="dark"]');
+  assert.deepEqual(await metaColors(page), ['#000000', '#000000']);
+  for (const h of ['#/library', '#/notes/' + id, '#/audio/' + id, '#/settings']) {
+    await gotoApp(page, h);
+    assert.equal(await bodyBg(page), 'rgb(0, 0, 0)', h);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.screen')).color), 'rgb(255, 255, 255)', h);
+  }
+  await gotoApp(page, '#/library');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'library-dark.png') });
+  await gotoApp(page, '#/settings');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'settings-theme-dark.png') });
+  // back to Auto: the system decides again
+  await page.click('[data-app-theme="auto"]');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), undefined);
+  assert.equal(await bodyBg(page), 'rgb(242, 242, 247)');
+  assert.deepEqual(await metaColors(page), ['#F2F2F7', '#000000']);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  assert.equal(await bodyBg(page), 'rgb(0, 0, 0)');
+  await context.close();
+});
+
+test('keyboard (iPad/Mac/PC): reader arrows/PageUp/PageDown/space, N note, Esc; player space, ←/→ 15/30 s, N, Esc', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  const loc = () => page.evaluate(async () => { await window.folioEpub.engine.whenIdle?.(); await new Promise(r => setTimeout(r, 150)); return window.folioEpub.location.cfi; });
+  const press = async key => { const before = await loc(); await page.keyboard.press(key); await page.waitForFunction(b => window.folioEpub.location.cfi !== b, before, { timeout: 5000 }).catch(() => {}); return [before, await loc()]; };
+  await page.mouse.click(5, 300); // focus the page outside the book
+  const start = await loc();
+  for (const k of ['ArrowRight', 'PageDown', 'Space', 'ArrowDown']) { const [b, a] = await press(k); assert.notEqual(a, b, k + ' turns forward'); }
+  for (const k of ['ArrowLeft', 'PageUp', 'Shift+Space', 'ArrowUp']) { const [b, a] = await press(k); assert.notEqual(a, b, k + ' turns back'); }
+  assert.equal(await loc(), start, 'four forward, four back');
+  // N: a note on this page (no selection), Esc cancels, N + text + Saglabāt saves
+  await page.keyboard.press('n');
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#book-note-sheet h3'), 'Piezīme lapai');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#book-note-sheet'));
+  assert.equal(await loc(), start, 'Esc did not turn the page');
+  await page.keyboard.press('N');
+  await page.waitForSelector('#book-note-sheet.open');
+  await page.fill('#bn-text', 'No tastatūras');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => window.folioEpub.notes.some(n => n.comment === 'No tastatūras'));
+  // typing in the sheet never turned pages
+  assert.equal(await loc(), start);
+  // Aa sheet: Esc closes it, arrows do not turn pages while it is open
+  await showBar(page); await page.click('#aa-btn'); await page.waitForSelector('#aa-sheet.open');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await loc(), start);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#aa-sheet.open'));
+  // player
+  await page.goto(BASE + '#/library'); await ready(page);
+  await addFiles(page, [fx.long], 2);
+  await page.click('.tile[data-kind="audiobook"]'); await ready(page);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => window.folioAudio.audio.paused);
+  const t0 = await page.evaluate(() => window.folioAudio.audio.currentTime);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(t => Math.abs(window.folioAudio.audio.currentTime - (t + 30)) < 0.5, t0);
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(t => Math.abs(window.folioAudio.audio.currentTime - (t + 15)) < 0.5, t0);
+  await page.keyboard.press('n');
+  await page.waitForSelector('#note-sheet.open');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#note-sheet.open'));
+  // a focused button keeps space for itself (no double toggle)
+  await page.focus('#fwd30');
+  const t1 = await page.evaluate(() => window.folioAudio.audio.currentTime);
+  await page.keyboard.press('Space');
+  await page.waitForFunction(t => window.folioAudio.audio.currentTime > t + 25, t1);
+  assert.ok(await page.evaluate(() => window.folioAudio.audio.paused), 'space on a button pressed the button only');
+  await context.close();
+});
+
+test('errors in Latvian: import fails (storage full) → card, nothing half-saved; missing file → error screen with the notes link; storage line + warning', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  // the second book hits "storage full"; the first one is added
+  await page.evaluate(() => { window.folioTest = { failImport: { name: 'pride', error: 'QuotaExceededError' } }; });
+  await page.setInputFiles('#add-input', [fx.epub, fx.prose]);
+  await page.waitForSelector('#import-error');
+  await page.waitForFunction(() => document.querySelector('#import-progress').hidden);
+  assert.equal(await page.getAttribute('#import-error', 'data-code'), 'quota');
+  assert.match(await page.textContent('#import-error'), /Neizdevās pievienot.*Krātuve ir pilna/s);
+  assert.equal((await tiles(page)).length, 1);
+  const leftovers = await page.evaluate(async () => { const { files, sources } = await import('./js/db.js'); return [(await files.all()).length, (await sources.all({ removed: true })).length]; });
+  assert.deepEqual(leftovers, [1, 1], 'no file record of the failed book');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'import-error.png') });
+  assert.deepEqual(await a11yAudit(page), []);
+  await page.click('#import-error-close');
+  assert.ok(!(await page.$('#import-error')));
+  await page.evaluate(() => { window.folioTest = null; });
+  // the book's bytes disappear (iOS evicted them): the reader explains and links the notes
+  await addFiles(page, [fx.chBoth], 2);
+  const [book, audio] = await page.evaluate(async () => {
+    const { sources, files } = await import('./js/db.js'), store = await import('./js/store.js');
+    const all = await sources.all(), b = all.find(s => s.kind === 'ebook'), a = all.find(s => s.kind === 'audiobook');
+    for (const s of [b, a]) for (const f of await files.bySource(s.id)) await store.remove(f.id, f.backend);
+    return [b.id, a.id];
+  });
+  await gotoApp(page, '#/book/' + book);
+  await page.waitForSelector('#error-state');
+  assert.equal(await page.getAttribute('#error-state', 'data-code'), 'missing');
+  assert.equal(await page.textContent('#error-state h2'), 'Fails nav atrasts');
+  assert.equal(await page.getAttribute('#error-notes', 'href'), '#/notes/' + encodeURIComponent(book));
+  assert.equal(await page.getAttribute('#view > .screen', 'class'), 'screen screen-error', 'app colours, not the reader page');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'missing-file.png') });
+  assert.deepEqual(await a11yAudit(page), []);
+  await page.keyboard.press('ArrowRight'); // the failed reader left no key handler behind
+  await gotoApp(page, '#/audio/' + audio);
+  await page.waitForSelector('#error-state[data-code="missing"]');
+  await gotoApp(page, '#/library');
+  assert.ok(await page.isHidden('#mini-player'), 'no mini player for a book that cannot play');
+  await gotoApp(page, '#/book/nav-tadas');
+  assert.equal(await page.getAttribute('#error-state', 'data-code'), 'nosource');
+  // settings: usage with share and bar; nearly full → warning
+  await gotoApp(page, '#/settings');
+  assert.match(await page.textContent('#usage'), / no .* · (< 1|\d+) %$/);
+  assert.ok(await page.isHidden('#storage-warn'));
+  await page.evaluate(() => { navigator.storage.estimate = async () => ({ usage: 9.6e9, quota: 1e10 }); });
+  await page.reload(); await ready(page);
+  await page.evaluate(() => { navigator.storage.estimate = async () => ({ usage: 9.6e9, quota: 1e10 }); });
+  await gotoApp(page, '#/library'); await gotoApp(page, '#/settings');
+  await page.waitForSelector('#storage-warn:not([hidden])');
+  assert.match(await page.textContent('#storage-warn'), /gandrīz pilna/);
+  assert.match(await page.textContent('#usage'), /96 %/);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'settings-storage-full.png') });
   await context.close();
 });
 

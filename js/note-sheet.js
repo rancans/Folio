@@ -109,7 +109,9 @@ export function actionSheet({ title = '', actions }) {
   document.body.append(back, sheet);
   requestAnimationFrame(() => sheet.classList.add('open'));
   return new Promise(resolve => {
-    const done = v => { sheet.classList.remove('open'); back.remove(); setTimeout(() => sheet.remove(), 250); resolve(v); };
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(null); } };
+    document.addEventListener('keydown', onKey, true);
+    const done = v => { document.removeEventListener('keydown', onKey, true); sheet.classList.remove('open'); back.remove(); setTimeout(() => sheet.remove(), 250); resolve(v); };
     sheet.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       done(b.id === 'as-cancel' ? null : actions[+b.dataset.i].value);

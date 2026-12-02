@@ -1,6 +1,6 @@
 // Service worker: precache every app + vendor file in a versioned cache, serve cache-first.
 // Keep VERSION in sync with js/version.js; tests check that every shipped file is listed in FILES.
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const CACHE = 'folio-' + VERSION;
 // lab/ (phase-0 risk tests) is deliberately not precached: it works online only.
 const FILES = [
@@ -11,10 +11,17 @@ const FILES = [
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/apple-touch-icon.png',
+  'icons/apple-touch-icon-167.png',
+  'icons/apple-touch-icon-152.png',
+  'icons/apple-touch-icon-120.png',
+  'icons/icon-maskable-192.png',
+  'icons/icon-maskable-512.png',
+  'icons/favicon-32.png',
   'js/version.js',
   'js/app.js',
   'js/db.js',
   'js/ui.js',
+  'js/theme.js',
   'js/store.js',
   'js/store-worker.js',
   'js/import.js',

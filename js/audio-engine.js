@@ -13,6 +13,7 @@
 import * as store from './store.js';
 import { sources, files as filesDB, settings } from './db.js';
 import { mimeFor } from './import.js';
+import { FolioError } from './ui.js';
 import * as F from './furthest.js';
 
 export const SPEED_MIN = 0.8, SPEED_MAX = 2.5, SPEED_STEP = 0.05;
@@ -88,7 +89,8 @@ function refreshChapterAbs() { for (const c of state.chapters) c.abs = fileStart
 async function urlFor(i) {
   if (state.urls.has(i)) return state.urls.get(i);
   const f = state.files[i];
-  const raw = await store.getFile(f.id, f.backend);
+  let raw;
+  try { raw = await store.getFile(f.id, f.backend); } catch (e) { throw new FolioError('missing', e.message, { sourceId: state.source?.id }); }
   // re-wrap with the right MIME type: OPFS files come back without a usable type (no byte copy)
   const url = URL.createObjectURL(new Blob([raw], { type: mimeFor(f.name, f.mime) }));
   state.urls.set(i, url);
@@ -159,7 +161,8 @@ export async function open(sourceId, { at = null, autoplay = false } = {}) {
   }
   if (state.source) { await save('switch'); audio.pause(); }
   const src = await sources.get(sourceId);
-  if (!src || src.kind !== 'audiobook') throw new Error('Audiogrāmata nav atrasta');
+  if (src?.orphan) throw new FolioError('missing', 'Audiogrāmatas faili nav šajā ierīcē', { sourceId: src.id });
+  if (!src || src.removedAt || src.kind !== 'audiobook') throw new FolioError('nosource', 'Audiogrāmata nav atrasta');
   releaseUrls();
   cancelSleep();
   state.source = src;
@@ -175,7 +178,11 @@ export async function open(sourceId, { at = null, autoplay = false } = {}) {
   threshold = (await settings.get('furthestThresholdSec')) ?? 60;
   const pos = at ?? src.progress?.pos ?? { file: 0, t: 0 };
   audio.playbackRate = src.rate ?? (await settings.get('audioRate')) ?? 1;
-  await loadFile(Math.min(pos.file ?? 0, state.files.length - 1), { at: pos.t ?? 0, autoplay });
+  try { await loadFile(Math.min(pos.file ?? 0, state.files.length - 1), { at: pos.t ?? 0, autoplay }); }
+  catch (e) { // the file is gone: nothing is loaded (no mini player for a book that cannot play)
+    releaseUrls(); state.source = null; state.files = []; state.chapters = []; state.idx = -1; audio.removeAttribute('src'); audio.load?.();
+    emit('source'); throw e;
+  }
   await sources.touch(sourceId);
   emit('source'); emit('furthest'); emit('rate');
   return src;

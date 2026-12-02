@@ -259,11 +259,16 @@ export async function mount(el, route) {
     renderStatic();
   };
 
-  // keyboard: N = new note (desktop)
+  // keyboard (iPad/Mac/PC): space = play/pause, ← 15 s back, → 30 s forward, N = new note, Esc closes a sheet
   const onKey = e => {
-    if (e.target.closest?.('input, textarea, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape' && openSheet) { hide(); return; }
-    if ((e.key === 'n' || e.key === 'N') && !openSheet) { e.preventDefault(); openNote(); }
+    if (e.target.closest?.('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (openSheet || document.querySelector('#confirm-sheet.open, #action-sheet.open')) return;
+    if (e.target.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return; // a focused control handles it
+    if (e.key === ' ') { e.preventDefault(); E.toggle(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); E.seekBy(-15); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); E.seekBy(30); }
+    else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openNote(); }
   };
   document.addEventListener('keydown', onKey);
 

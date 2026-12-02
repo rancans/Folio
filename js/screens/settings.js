@@ -1,18 +1,29 @@
-// Settings (#/settings): storage, backup (phase 5), Obsidian vault, playback, about.
+// Settings (#/settings): appearance (phase 6), storage, backup (phase 5), Obsidian vault, playback, about.
 import { $, fmtBytes, toast, isStandalone, icon, VERSION } from '../ui.js';
 import * as store from '../store.js';
 import { settings, stats, SCHEMA_VERSION } from '../db.js';
 import { esc } from '../ui.js';
 import { runBackup, importBackup, missingFiles } from '../backup.js';
 import { when } from './notes.js';
+import { THEMES, applyTheme, current as currentTheme } from '../theme.js';
+
+const fmtPct = f => (f < 0.01 ? '< 1 %' : `${Math.round(f * 100)} %`);
 
 export async function mount(el) {
   el.innerHTML = `
     <div class="nav-row"><a class="back-link" href="#/library">${icon.back}Bibliotēka</a></div>
     <header class="page-head"><h1>Iestatījumi</h1></header>
+    <div class="section-title" id="theme-title">Izskats</div>
+    <div class="group group-pad">
+      <div class="segmented seg3" id="app-theme" role="group" aria-labelledby="theme-title">${Object.entries(THEMES).map(([k, v]) =>
+        `<button type="button" data-app-theme="${k}" aria-pressed="false">${v}</button>`).join('')}</div>
+    </div>
+    <p class="group-foot">Auto seko iPhone gaišajam/tumšajam režīmam. Grāmatas lapas krāsu izvēlas lasītājā (Aa).</p>
     <div class="section-title">Krātuve</div>
     <div class="group">
-      <div class="cell"><span>Izmantots</span><span class="val" id="usage">…</span></div>
+      <div class="cell cell-usage"><span>Izmantots</span><span class="val" id="usage">…</span>
+        <div class="bar thin usage-bar" aria-hidden="true"><div id="usage-bar" style="width:0"></div></div></div>
+      <div class="cell storage-warn" id="storage-warn" role="alert" hidden></div>
       <div class="cell"><span>Bibliotēkā</span><span class="val" id="lib-size">…</span></div>
       <div class="cell"><span>Pastāvīga krātuve</span><span class="val" id="persisted">…</span></div>
       <div class="cell"><span>Kur glabājas faili</span><span class="val" id="backend">…</span></div>
@@ -39,7 +50,7 @@ export async function mount(el) {
     <div class="group">
       <label class="cell"><span>Tālākās vietas slieksnis</span><span class="val"><input type="number" id="furthest" min="5" max="3600" step="5" inputmode="numeric"> s</span></label>
     </div>
-    <p class="group-foot">Ja pārtin atpakaļ vairāk par šo laiku, Folio atcerēsies tālāko noklausīto vietu un piedāvās uz to atgriezties (2. fāze).</p>
+    <p class="group-foot">Ja pārtin atpakaļ vairāk par šo laiku, Folio atcerēsies tālāko noklausīto vietu un piedāvās uz to atgriezties.</p>
     <div class="section-title">Par lietotni</div>
     <div class="group">
       <div class="cell"><span>Versija</span><span class="val" id="version" data-version>${VERSION}</span></div>
@@ -51,8 +62,15 @@ export async function mount(el) {
 
   async function refresh() {
     const [est, pers, be, st] = await Promise.all([store.estimate(), store.persisted(), store.backend(), stats()]);
-    $('#usage', el).textContent = est ? `${fmtBytes(est.usage)} no ${fmtBytes(est.quota)}` : 'nav zināms';
-    $('#lib-size', el).textContent = `${st.sources} avoti · ${st.files} faili · ${fmtBytes(st.bytes)}`;
+    const share = est?.quota ? est.usage / est.quota : null;
+    $('#usage', el).textContent = est ? `${fmtBytes(est.usage)} no ${fmtBytes(est.quota)}${share != null ? ` · ${fmtPct(share)}` : ''}` : 'nav zināms';
+    $('#usage-bar', el).style.width = `${Math.min(100, (share ?? 0) * 100)}%`;
+    const warn = $('#storage-warn', el);
+    warn.hidden = !(share >= 0.8);
+    warn.textContent = share >= 0.95 ? 'Krātuve gandrīz pilna – jauni faili var netikt saglabāti. Izdzēs izlasītās grāmatas.'
+      : 'Krātuve aizpildīta par vairāk nekā 80 %. Apsver izlasīto grāmatu dzēšanu.';
+    const one = n => n % 10 === 1 && n % 100 !== 11;
+    $('#lib-size', el).textContent = `${st.sources} ${one(st.sources) ? 'avots' : 'avoti'} · ${st.files} ${one(st.files) ? 'fails' : 'faili'} · ${fmtBytes(st.bytes)}`;
     $('#persisted', el).textContent = pers === null ? 'nav atbalstīta' : pers ? 'Jā' : 'Nē';
     $('#persist', el).hidden = !!pers;
     $('#backend', el).textContent = { 'opfs-writable': 'OPFS', 'opfs-worker': 'OPFS (worker)', idb: 'IndexedDB' }[be] ?? be;
@@ -68,6 +86,14 @@ export async function mount(el) {
     await settings.set('furthestThresholdSec', v);
     toast('Saglabāts');
   };
+  // ---------- appearance ----------
+  const renderTheme = () => { for (const b of el.querySelectorAll('[data-app-theme]')) b.setAttribute('aria-pressed', String(b.dataset.appTheme === currentTheme())); };
+  $('#app-theme', el).onclick = async e => {
+    const b = e.target.closest('[data-app-theme]'); if (!b) return;
+    applyTheme(b.dataset.appTheme); renderTheme();
+    await settings.set('appTheme', b.dataset.appTheme);
+  };
+  renderTheme();
   // ---------- backup ----------
   async function renderBackup() {
     const last = await settings.get('lastBackupAt');

@@ -525,6 +525,7 @@ async function make() {
     chBoth: chapteredM4b('chapters-both.m4b', false),
     chQt: chapteredM4b('chapters-qt.m4b', true),
     b3: taggedMp3('book-03.mp3', 4, 550, 'Trešā daļa', false),
+    long: audio('long-90.mp3', 90, 500),
   };
 }
 

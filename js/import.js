@@ -269,7 +269,8 @@ function commonTitle(names) {
 // ---------- import ----------
 /**
  * Import picked files. onProgress({ step, steps, name, written, total, fraction }).
- * Returns the created sources. Unsupported files are reported in `skipped`.
+ * Returns the created sources. Unsupported files are reported in `skipped`, sources that could not be
+ * added (e.g. storage full) in `failed` [{names, error}].
  */
 export async function importFiles(fileList, onProgress = () => {}) {
   const all = [...fileList];
@@ -293,6 +294,9 @@ export async function importFiles(fileList, onProgress = () => {}) {
     const report = (w, t) => onProgress({ step, steps, name: f.name, written: w, total: t, fraction: (doneBytes + w) / totalBytes });
     const slow = globalThis.folioTest?.slowImportMs;
     if (slow) await new Promise(r => setTimeout(r, slow)); // tests: make the progress UI observable
+    written.push(id);
+    const fail = globalThis.folioTest?.failImport; // tests: {name: RegExp source, error: DOMException name}
+    if (fail && new RegExp(fail.name).test(f.name)) throw new DOMException('test: ' + fail.error, fail.error);
     const { backend } = await store.put(id, f, report);
     doneBytes += f.size;
     const rec = { id, sourceId, order, name: f.name, mime: mimeFor(f.name, f.type), size: f.size, backend, ...extra };
@@ -300,16 +304,28 @@ export async function importFiles(fileList, onProgress = () => {}) {
     return rec;
   };
 
+  // one failure (storage full, unreadable file) skips that source only; its bytes already written are removed
+  const failed = [];
+  let written = [];
+  const failing = async (names, e) => {
+    console.error('import', names, e);
+    for (const id of written) { try { await store.remove(id); await filesDB.del(id); } catch {} }
+    failed.push({ names, error: e });
+  };
   for (const f of epubs) {
-    let meta = {};
-    try { meta = await readEpubMeta(f); } catch (e) { console.warn('epub meta', f.name, e); }
-    const sourceId = newId('s-');
-    const rec = await copy(f, sourceId, 0);
-    created.push(await sources.add({ id: sourceId, kind: 'ebook', title: meta.title || stripExt(f.name), author: meta.author,
-      coverBlob: meta.coverBlob, fileIds: [rec.id], chapters: meta.chapters ?? [] }));
+    written = [];
+    try {
+      let meta = {};
+      try { meta = await readEpubMeta(f); } catch (e) { console.warn('epub meta', f.name, e); }
+      const sourceId = newId('s-');
+      const rec = await copy(f, sourceId, 0);
+      created.push(await sources.add({ id: sourceId, kind: 'ebook', title: meta.title || stripExt(f.name), author: meta.author,
+        coverBlob: meta.coverBlob, fileIds: [rec.id], chapters: meta.chapters ?? [] }));
+    } catch (e) { await failing([f.name], e); }
   }
 
-  if (audio.length) {
+  if (audio.length) try {
+    written = [];
     const sourceId = newId('s-');
     const tags = await Promise.all(audio.map(readAudioTags));
     const first = tags.find(t => t.album || t.title) ?? {};
@@ -326,11 +342,11 @@ export async function importFiles(fileList, onProgress = () => {}) {
     const known = recs.every(r => r.durationSec);
     created.push(await sources.add({ id: sourceId, kind: 'audiobook', title, author, coverBlob: coverRaw ? await shrinkCover(coverRaw) : null,
       fileIds: recs.map(r => r.id), durationSec: known ? t : null, chapters }));
-  }
+  } catch (e) { await failing(audio.map(f => f.name), e); }
   // notes waiting for this work (restored from a backup, or kept when it was deleted) come back to it
   let relinked = 0;
   for (const src of created) { try { relinked += await adoptOrphans(src); } catch (e) { console.warn('relink', e); } }
-  return { created, skipped, relinked };
+  return { created, skipped, relinked, failed };
 }
 
 /**

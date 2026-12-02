@@ -7,7 +7,7 @@
 //   setTheme(name), setMargin(gap), addHighlight(cfi), removeHighlight(cfi), clearSelection(), setHideScans(on)
 import * as store from '../store.js';
 import { sources, files as filesDB, annotations, settings } from '../db.js';
-import { $, esc, toast, icon } from '../ui.js';
+import { $, esc, toast, icon, FolioError } from '../ui.js';
 import { attachGestures } from '../gestures.js';
 import * as foliate from '../epub-foliate.js';
 import { noteSheet } from '../note-sheet.js';
@@ -157,12 +157,29 @@ export async function mount(el, route) {
     if (x < w * 0.3) state.engine?.prev();
     else if (x > w * 0.7) state.engine?.next();
   }
+  // keyboard (iPad/Mac/PC): ←/→, ↑/↓, PageUp/PageDown, space (shift+space back) turn pages; N = note
+  // (on the selection, else on this page); Esc closes the open sheet
+  const PREV = new Set(['ArrowLeft', 'ArrowUp', 'PageUp']), NEXT = new Set(['ArrowRight', 'ArrowDown', 'PageDown']);
   function onKey(e) {
     onUserAct();
     if (e.key === 'Escape' && openedSheet) { closeSheet(); return; }
-    if (openedSheet || document.querySelector('#book-note-sheet.open, #action-sheet.open')) return;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); state.engine?.prev(); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); state.engine?.next(); }
+    if (openedSheet || document.querySelector('#book-note-sheet.open, #action-sheet.open, #confirm-sheet.open')) return;
+    if (e.target?.closest?.('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target?.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return; // space/enter on a focused control activates it
+    if (PREV.has(e.key) || (e.key === ' ' && e.shiftKey)) { e.preventDefault(); state.engine?.prev(); }
+    else if (NEXT.has(e.key) || e.key === ' ') { e.preventDefault(); state.engine?.next(); }
+    else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); keyNote(); }
+  }
+  async function keyNote() {
+    if (state.sel) { $('#sel-note').click(); return; }
+    const cfi = state.location?.cfi; if (!cfi) return;
+    const where = [state.location?.chapter, notePage() ? `lpp. ${notePage()}` : null].filter(Boolean).join(' · ');
+    const r = await noteSheet({ title: 'Piezīme lapai', where });
+    if (!r || (!r.comment && !r.tags.length)) return;
+    const note = await annotations.add({ sourceId: state.bookId, type: 'note', pos: cfi, quote: '', chapter: state.location?.chapter || '', page: notePage(), fraction: state.location?.fraction ?? null, comment: r.comment, tags: r.tags });
+    state.notes.push(note);
+    renderCount();
+    toast('Piezīme saglabāta');
   }
   document.addEventListener('keydown', onKey);
   cleanups.push(() => document.removeEventListener('keydown', onKey));
@@ -416,36 +433,43 @@ export async function mount(el, route) {
   state.goToPage = goToPage; // for tests
 
   // ---------- open ----------
-  const src = await sources.get(route.id);
-  if (!src || src.removedAt || src.kind !== 'ebook') throw new Error('Grāmata nav atrasta');
-  const [file0] = await filesDB.bySource(src.id);
-  if (!file0) throw new Error('Grāmatas fails nav atrasts');
-  state.prefs = { font: await settings.get('readerFont'), lh: 1, margin: 1, hideScans: !!(await settings.get('readerHideScans')), ...(src.reader ?? {}) };
-  state.hideScans = !!state.prefs.hideScans;
-  state.theme = (await settings.get('readerTheme')) || 'light';
-  applyThemeChrome();
-  $('#title').textContent = src.title;
-  $('#notes-link').href = `#/notes/${encodeURIComponent(src.id)}`;
-  state.notes = await annotations.bySource(src.id);
-  renderCount();
-  sources.touch(src.id);
-  const raw = await store.getFile(file0.id, file0.backend);
-  const file = new File([raw], file0.name || 'book.epub', { type: 'application/epub+zip' });
-  const at = route.query?.get('at');
-  const t0 = performance.now();
-  // print page labels come in before the first relocate, so the status can say "lpp. N no M"
-  state.engine = await foliate.open($('#viewer'), file, {
-    lastCfi: at || src.progress?.pos || null, font: state.prefs.font, hideScans: state.hideScans, theme: state.theme,
-    lineHeight: foliate.LINE_HEIGHTS[state.prefs.lh] ?? foliate.LINE_HEIGHTS[1], margin: foliate.MARGINS[state.prefs.margin] ?? foliate.MARGINS[1],
-    onSelection, onRelocate, onTap, onKey, onUserAct, onAnnotation,
-    onBusy: busy => { if (busy) status('Ielādē…'); else renderStatus(); },
-    onBook: book => { state.lastPage = lastPageLabel(book.pageList ?? []); },
-    highlights: () => state.notes.map(n => n.pos),
-  });
-  state.openMs = Math.round(performance.now() - t0);
-  setTimeout(() => { state.opened = true; }, 0);
-  for (const n of state.notes) { try { await state.engine.addHighlight(n.pos); } catch (e) { console.warn('highlight', e); } }
-  cleanups.push(() => { try { state.engine?.view?.close?.(); } catch {} state.engine?.view?.remove(); });
+  const dispose = () => { for (const f of cleanups.reverse()) { try { f(); } catch (e) { console.warn(e); } } if (window.folioEpub === state) window.folioEpub = null; };
+  try {
+    const src = await sources.get(route.id);
+    if (src?.orphan) throw new FolioError('missing', 'Grāmatas fails nav šajā ierīcē', { sourceId: src.id });
+    if (!src || src.removedAt || src.kind !== 'ebook') throw new FolioError('nosource', 'Grāmata nav atrasta');
+    const [file0] = await filesDB.bySource(src.id);
+    if (!file0) throw new FolioError('missing', 'Grāmatas fails nav atrasts', { sourceId: src.id });
+    state.prefs = { font: await settings.get('readerFont'), lh: 1, margin: 1, hideScans: !!(await settings.get('readerHideScans')), ...(src.reader ?? {}) };
+    state.hideScans = !!state.prefs.hideScans;
+    state.theme = (await settings.get('readerTheme')) || 'light';
+    applyThemeChrome();
+    $('#title').textContent = src.title;
+    $('#notes-link').href = `#/notes/${encodeURIComponent(src.id)}`;
+    state.notes = await annotations.bySource(src.id);
+    renderCount();
+    sources.touch(src.id);
+    let raw;
+    try { raw = await store.getFile(file0.id, file0.backend); } catch (e) { throw new FolioError('missing', e.message, { sourceId: src.id }); }
+    const file = new File([raw], file0.name || 'book.epub', { type: 'application/epub+zip' });
+    const at = route.query?.get('at');
+    const t0 = performance.now();
+    // print page labels come in before the first relocate, so the status can say "lpp. N no M"
+    try {
+      state.engine = await foliate.open($('#viewer'), file, {
+        lastCfi: at || src.progress?.pos || null, font: state.prefs.font, hideScans: state.hideScans, theme: state.theme,
+        lineHeight: foliate.LINE_HEIGHTS[state.prefs.lh] ?? foliate.LINE_HEIGHTS[1], margin: foliate.MARGINS[state.prefs.margin] ?? foliate.MARGINS[1],
+        onSelection, onRelocate, onTap, onKey, onUserAct, onAnnotation,
+        onBusy: busy => { if (busy) status('Ielādē…'); else renderStatus(); },
+        onBook: book => { state.lastPage = lastPageLabel(book.pageList ?? []); },
+        highlights: () => state.notes.map(n => n.pos),
+      });
+    } catch (e) { console.error(e); throw new FolioError('corrupt', e.message, { sourceId: src.id }); }
+    state.openMs = Math.round(performance.now() - t0);
+    setTimeout(() => { state.opened = true; }, 0);
+    for (const n of state.notes) { try { await state.engine.addHighlight(n.pos); } catch (e) { console.warn('highlight', e); } }
+    cleanups.push(() => { try { state.engine?.view?.close?.(); } catch {} state.engine?.view?.remove(); });
 
-  return () => { for (const f of cleanups.reverse()) { try { f(); } catch (e) { console.warn(e); } } if (window.folioEpub === state) window.folioEpub = null; };
+  } catch (e) { dispose(); throw e; } // the error screen replaces the reader: no key handlers left behind
+  return dispose;
 }

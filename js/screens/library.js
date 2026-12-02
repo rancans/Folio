@@ -1,5 +1,5 @@
 // Library (start screen) – follows makets/Main.dc.html.
-import { $, esc, toast, confirmSheet, icon, fmtDuration } from '../ui.js';
+import { $, esc, toast, confirmSheet, icon, fmtDuration, describeError } from '../ui.js';
 import { sources, annotations } from '../db.js';
 import { importFiles, deleteSource } from '../import.js';
 import { engine, open as openAudio, toggle, unload } from '../audio-engine.js';
@@ -50,7 +50,17 @@ export async function mount(el) {
   const pick = () => input.click();
   $('#add-btn', el).onclick = pick;
 
-  let all = [], notes = [], reminder = null;
+  let all = [], notes = [], reminder = null, importError = null;
+  // an import that failed stays on screen until dismissed (a toast is too easy to miss)
+  const errorHtml = () => {
+    if (!importError) return '';
+    const d = describeError(importError.error);
+    return `<div class="error-card" id="import-error" role="alert" data-code="${d.code}">
+      <div class="error-text"><b>Neizdevās pievienot</b><p>${esc(d.title)}. ${esc(d.text)}</p>
+      <p class="error-files">${importError.names.map(esc).join(', ')}</p></div>
+      <button type="button" class="icon-btn" id="import-error-close" aria-label="Aizvērt kļūdas paziņojumu">✕</button></div>`;
+  };
+  const bindError = () => { const b = $('#import-error-close', body); if (b) b.onclick = () => { importError = null; render(); }; };
   async function load() {
     all = await sources.all();
     const withRemoved = await sources.all({ removed: true });
@@ -96,12 +106,13 @@ export async function mount(el) {
   function render() {
     for (const u of urls.splice(0)) URL.revokeObjectURL(u);
     if (!all.length) {
-      body.innerHTML = `<div class="empty" id="empty">
+      body.innerHTML = `${errorHtml()}<div class="empty" id="empty">
         <div class="empty-icon">${icon.open}</div>
         <h2>Bibliotēka ir tukša</h2>
         <p>Pievieno EPUB grāmatas vai audiogrāmatas (MP3, M4A, M4B). Vairāki audio faili kopā kļūst par vienu grāmatu. Faili glabājas tikai šajā ierīcē.</p>
         <button type="button" class="primary" id="empty-add">Pievienot failus</button></div>`;
       $('#empty-add', body).onclick = pick;
+      bindError();
       return;
     }
     const q = fold(ui.q.trim());
@@ -109,7 +120,7 @@ export async function mount(el) {
       .sort((a, b) => (b.lastOpenedAt ?? b.addedAt).localeCompare(a.lastOpenedAt ?? a.addedAt));
     const last = all.filter(s => s.lastOpenedAt).sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt))[0];
     const hits = noteHits(q);
-    body.innerHTML = `${bannerHtml()}
+    body.innerHTML = `${errorHtml()}${bannerHtml()}
       <div class="search"><label>${icon.search}
         <input type="search" id="search" placeholder="Meklēt grāmatās un piezīmēs" aria-label="Meklēt" value="${esc(ui.q)}" autocomplete="off"></label></div>
       <div class="segmented" role="group" aria-label="Filtrs">${FILTERS.map(([k, t]) =>
@@ -120,6 +131,7 @@ export async function mount(el) {
         <div class="section-title" id="count">${SECTION[ui.filter]} · ${list.length}</div>
         ${list.length ? `<div class="grid" id="grid">${list.map(tile).join('')}</div>` : '<p class="muted none">Nekas nav atrasts</p>'}
       </section>`;
+    bindError();
     const search = $('#search', body);
     search.oninput = () => { ui.q = search.value; const pos = search.selectionStart; render(); const s2 = $('#search', body); s2.focus(); s2.setSelectionRange(pos, pos); };
     for (const b of body.querySelectorAll('[data-filter]')) b.onclick = () => { ui.filter = b.dataset.filter; render(); };
@@ -210,13 +222,14 @@ export async function mount(el) {
     };
     show({ step: 0, steps: picked.length, name: 'Nolasa informāciju…', fraction: 0 });
     try {
-      const { created, skipped, relinked } = await importFiles(picked, show);
+      const { created, skipped, relinked, failed } = await importFiles(picked, show);
+      importError = failed.length ? { names: failed.flatMap(f => f.names), error: failed[0].error } : null;
       if (created.length) toast(created.length === 1 ? `Pievienots: ${created[0].title}` : `Pievienoti ${created.length} avoti`);
       if (relinked) toast(`Pievienots: ${created[0]?.title ?? ''} · atjaunotas ${relinked} piezīmes`, 3000);
       if (skipped.length) toast(`Neatbalstīts formāts: ${skipped.join(', ')}`, 4000);
     } catch (e) {
       console.error(e);
-      toast('Kļūda pievienojot: ' + e.message, 5000);
+      importError = { names: picked.map(f => f.name), error: e };
     }
     prog.hidden = true;
     await load();
