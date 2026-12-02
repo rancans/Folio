@@ -31,7 +31,7 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `js/pdf-book.js` – PDF kā foliate-js grāmata (fiksēts izkārtojums, viena lappuse ekrānā) ar pdf.js: fails tiek lasīts pa gabaliem (100+ MB PDF netiek nolasīts viss), lappuses zīmē tikai, kad tās parādās, pdf.js darbs notiek worker; teksta slānis iezīmēšanai, izcēlumi kā taisnstūri lappuses daļās. Saturs = PDF grāmatzīmes (outline).
 - `js/epub-foliate.js` – foliate-js adapteris: tēmas (Gaiša/Sēpija/Tumša), rindstarpa, malas, izcēlumi, lapu pāršķiršana (īsa pāršķiršanas laikā pieskāriens tiek ielikts rindā; lielas nodaļas ielādes laikā – nē, statusā “Ielādē…”).
 - `icons/` – ikonas: `icon-192/512` (any), `icon-maskable-192/512` (Android/Chromium, attēls drošajā 80 % aplī), `apple-touch-icon` 180/167/152/120 (iPhone/iPad), `favicon-32`.
-- `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi; nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
+- `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi un YouTube prototips (`youtube.html`, `youtube-api.html`, `js/youtube.js`); nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
 
 Dizains: `makets/project` (apstiprināts). Gaišais un tumšais režīms pēc sistēmas iestatījuma vai Iestatījumi → Izskats. Pieejamība: katrai pogai ir nosaukums, pieskāriena laukums ≥ 44 × 44 px (šaurākām pogām – neredzams paplašinājums), teksta kontrasts ≥ 4,5:1 abās tēmās (tāpēc zilā/sarkanā ir nedaudz tumšāka nekā iOS noklusējuma), redzams fokusa rāmis, “Samazināt kustību” atslēdz animācijas. Tests `accessibility:` to pārbauda visos ekrānos un lapās.
 
@@ -54,6 +54,24 @@ Dizains: `makets/project` (apstiprināts). Gaišais un tumšais režīms pēc si
 - [ ] Aizver lietotni pilnībā, atver vēlreiz: vai viss saglabājies (faili, pozīcijas, piezīmes)?
 - [ ] Lidmašīnas režīmā: vai lietotne atveras, grāmata atveras, audio skan?
 - [ ] Iestatījumi: “Pastāvīga krātuve” – Jā/Nē? Tumšais režīms (sistēmas iestatījums) izskatās labi?
+
+## YouTube prototips (Y0, `lab/`) – pārbaude iPhone
+
+Izmēģinājuma lapa, nevis lietotnes daļa: lietotnes ekrāni, datu modelis un CSP nav mainīti. Iestatījumi → Laboratorija → “▶️ YouTube prototips”. Darbojas tikai tiešsaistē; piezīmes glabājas tikai šīs lapas `localStorage`.
+
+- **A · Bez YouTube skripta** (`lab/youtube.html`): mūsu pašu iframe `youtube-nocookie.com/embed/…?enablejsapi=1&playsinline=1&origin=…`, sarunājas ar postMessage (`listening` → `infoDelivery`/`onStateChange`/`onError`; komandas `playVideo`, `pauseVideo`, `seekTo`, `setPlaybackRate`). Lapas CSP neļauj nevienu YouTube skriptu.
+- **B · Oficiālais skripts** (`lab/youtube-api.html`): tā pati saskarne caur `YT.Player`; tikai šīs lapas CSP papildus atļauj `script-src https://www.youtube.com`.
+- Saite: “Ielīmēt saiti” (starpliktuve) vai ielīmē pats; saprot `watch?v=`, `youtu.be/`, `shorts/`, `live/`, `embed/` un `t=`/`start=` (`90`, `1m30s`, `1h2m3s`).
+- Rādījumi: laiks (aprēķināts no pēdējā ziņotā), ilgums, stāvoklis, ātrums, nosaukums, kanāls, ziņojumi sekundē, kļūdas kods latviski. “Piezīme šajā vietā” saglabā laiku piesitot un 1 s pēc pauzes.
+- “Kopēt žurnālu” – pēdējie 30 notikumi un reklāmas pazīmes (ilguma maiņa, laika lēcieni vai stāvēšana pirmajās 30 s). Nosūti to pēc katra testa.
+
+Pārbaude (abos režīmos, lapā ir tas pats saraksts):
+- [ ] **Y1** Video atskaņojas lapā (ne pilnekrānā), laiks skrien.
+- [ ] **Y2** Režīmā A darbojas pauze, −15/+30, “Uz sākumu” un ātrumi 1–2×.
+- [ ] **Y3** Piezīmes laiks ir pareizs (±1 s); pieskāriens piezīmei atskaņo no tās vietas.
+- [ ] **Y4** Parādās nosaukums (no atskaņotāja un oEmbed) un sīktēls.
+- [ ] **Y5** Reklāma: kas notiek ar laiku un ilgumu (žurnāls).
+- [ ] **Y6** Ainavā: video pa kreisi, vadība pa labi.
 
 ## Fāze 6b (PDF) – pārbaude iPhone
 

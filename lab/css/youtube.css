@@ -1,0 +1,41 @@
+/* YouTube prototype (lab/youtube*.html) */
+.bar-pad { min-width: 44px; }
+.yt-modes { margin-bottom: 6px; }
+.yt-modes a { flex: 1; justify-content: center; text-align: center; font-size: 14px; padding: 0 6px; }
+.yt-mode-note { margin: 4px 4px 10px; }
+.yt-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
+.yt-frame iframe, .yt-frame > div { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.yt-ctrl button { font-variant-numeric: tabular-nums; }
+.yt-ctrl .grow { flex: 1; }
+.yt-rates button { flex: 1 1 auto; padding: 0 8px; }
+.yt-rates button.on { background: var(--accent); color: #fff; }
+.yt-input { width: 100%; font: inherit; font-size: 16px; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--sep); background: var(--bg); color: var(--text); }
+#yt-parsed.bad { color: var(--danger); }
+.big-time { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+table.kv td { font-variant-numeric: tabular-nums; }
+.error-box { margin-top: 8px; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 14%, var(--card)); color: var(--danger); font-weight: 600; }
+.yt-thumb { display: block; width: 100%; max-width: 320px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; margin-top: 8px; background: var(--bg); }
+#yt-notes li { cursor: pointer; align-items: flex-start; }
+.note-time { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); min-width: 7.5em; }
+.note-meta { display: block; font-size: 12px; margin-top: 2px; }
+#yt-notes button { min-width: 44px; padding: 0; background: transparent; }
+details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--accent); }
+#yt-check label { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 0.5px solid var(--sep); font-size: 15px; }
+#yt-check input { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--accent); }
+#yt-note { margin: 8px 0; }
+/* a closed sheet must not show up anywhere (e.g. in a tall full-page capture) */
+.sheet:not(.open) { visibility: hidden; transition: transform .22s ease, visibility 0s .22s; }
+
+/* phone in landscape (and wider screens): video left, everything else scrolls on the right */
+@media (orientation: landscape) and (min-width: 600px) {
+  body.yt main { max-width: none; }
+  .yt-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .yt-mode-note { display: none; }
+  /* video + controls fit in the phone's short landscape height; the right column scrolls */
+  .yt-left { position: sticky; top: 52px; }
+  .yt-frame { max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); min-height: 140px; }
+  .yt-left .row { margin: 6px 0; }
+  .yt-left button { min-height: 44px; }
+  #yt-note { min-height: 48px; font-size: 17px; margin: 4px 0; }
+  .yt-right > h2:first-child { margin-top: 0; }
+}

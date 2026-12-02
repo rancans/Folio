@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="lv">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.youtube.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; img-src 'self' https://i.ytimg.com data:; connect-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="manifest" href="../manifest.json">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/youtube.css">
+<title>Folio – YouTube (B)</title>
+</head>
+<body class="yt" data-mode="B">
+<header class="bar"><a class="back" href="index.html">‹ Laboratorija</a><h1>YouTube prototips <span class="ver" data-version></span></h1><span class="bar-pad"></span></header>
+<main>
+  <nav class="tabs yt-modes" aria-label="Režīms">
+    <a id="other-mode" href="youtube.html">A · Bez YouTube skripta</a>
+    <a class="on" href="youtube-api.html" aria-current="page">B · Oficiālais skripts</a>
+  </nav>
+  <p class="muted yt-mode-note">Režīms B: YouTube oficiālais skripts (iframe_api + www-widgetapi.js); tikai šīs lapas CSP to atļauj.</p>
+
+  <div class="yt-layout">
+    <div class="yt-left">
+      <div class="yt-frame" id="yt-player"></div>
+      <div class="error-box" id="yt-error" role="alert" hidden></div>
+      <div class="row yt-ctrl">
+        <button id="yt-back" type="button" aria-label="Atpakaļ 15 sekundes">−15</button>
+        <button id="yt-play" type="button" class="primary grow">Atskaņot</button>
+        <button id="yt-fwd" type="button" aria-label="Uz priekšu 30 sekundes">+30</button>
+      </div>
+      <div class="row yt-rates" role="group" aria-label="Ātrums">
+        <button type="button" data-rate="1">1×</button><button type="button" data-rate="1.25">1,25×</button>
+        <button type="button" data-rate="1.5">1,5×</button><button type="button" data-rate="2">2×</button>
+        <button type="button" id="yt-start">Uz sākumu (t=)</button>
+      </div>
+      <button id="yt-note" type="button" class="primary big">Piezīme šajā vietā</button>
+    </div>
+
+    <div class="yt-right">
+      <h2>Saite</h2>
+      <div class="card">
+        <input id="yt-url" type="url" class="yt-input" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="YouTube saite">
+        <div class="row">
+          <button id="yt-paste" type="button">Ielīmēt saiti</button>
+          <button id="yt-open" type="button">Atvērt</button>
+        </div>
+        <div class="muted" id="yt-parsed"></div>
+      </div>
+
+      <h2>Rādījumi</h2>
+      <div class="card">
+        <table class="kv">
+          <tr><td>Laiks</td><td class="big-time" id="ro-time">—</td></tr>
+          <tr><td>Pēdējais ziņotais</td><td id="ro-reported">—</td></tr>
+          <tr><td>Ilgums</td><td id="ro-duration">—</td></tr>
+          <tr><td>Stāvoklis</td><td id="ro-state">—</td></tr>
+          <tr><td>Ātrums</td><td id="ro-rate">—</td></tr>
+          <tr><td>Nosaukums</td><td id="ro-title">—</td></tr>
+          <tr><td>Kanāls</td><td id="ro-author">—</td></tr>
+          <tr><td>Ziņojumi</td><td id="ro-mps">—</td></tr>
+          <tr><td>Kopš pēdējā ziņojuma</td><td id="ro-since">—</td></tr>
+          <tr><td>Pēdējā kļūda</td><td id="ro-error">—</td></tr>
+        </table>
+      </div>
+
+      <h2>Piezīmes</h2>
+      <ul class="list" id="yt-notes"></ul>
+      <p class="muted" id="yt-notes-empty">Vēl nav piezīmju šim video. Pieskaries „Piezīme šajā vietā”. Pieskaries piezīmei, lai atskaņotu no tās vietas.</p>
+
+      <h2>Nosaukums un vāks</h2>
+      <div class="card">
+        <div class="row"><button id="yt-meta-btn-player" type="button">Nosaukums no atskaņotāja</button></div>
+        <div id="yt-meta-player" class="muted">—</div>
+        <div class="row"><button id="yt-meta-btn-oembed" type="button">Nosaukums no oEmbed</button></div>
+        <div id="yt-meta-oembed" class="muted">—</div>
+        <img id="yt-thumb" class="yt-thumb" alt="Video sīktēls (i.ytimg.com)">
+        <div id="yt-thumb-err" class="muted" hidden>Sīktēls neielādējās.</div>
+      </div>
+
+      <h2>Reklāmas un notikumi</h2>
+      <div class="card">
+        <div class="row"><span class="grow" id="yt-flags">Pazīmes: nav</span><button id="yt-copy" type="button">Kopēt žurnālu</button></div>
+        <details id="yt-log-box"><summary>Pēdējie 30 notikumi</summary><pre class="log" id="yt-log"></pre></details>
+      </div>
+
+      <h2>Pārbaude iPhone</h2>
+      <div class="card" id="yt-check">
+        <label><input type="checkbox" value="Y1"> <b>Y1</b> Video atskaņojas lapā (ne pilnekrānā), laiks rādījumos skrien.</label>
+        <label><input type="checkbox" value="Y2"> <b>Y2</b> Režīmā A darbojas pauze, −15/+30, „Uz sākumu” un ātrumi 1–2×.</label>
+        <label><input type="checkbox" value="Y3"> <b>Y3</b> Piezīmes laiks ir pareizs (±1 s): pieskaries piezīmei – atskaņo no tās vietas.</label>
+        <label><input type="checkbox" value="Y4"> <b>Y4</b> Parādās nosaukums (no atskaņotāja un no oEmbed) un sīktēls.</label>
+        <label><input type="checkbox" value="Y5"> <b>Y5</b> Reklāma: kas notika ar laiku un ilgumu? „Kopēt žurnālu” un nosūti.</label>
+        <label><input type="checkbox" value="Y6"> <b>Y6</b> Pagriez ainavā: video pa kreisi, vadība pa labi.</label>
+        <p class="muted">Atkārto abos režīmos (A un B) un pieraksti atšķirības.</p>
+      </div>
+    </div>
+  </div>
+</main>
+<script type="module" src="js/youtube.js"></script>
+</body>
+</html>

@@ -58,7 +58,7 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
-  assert.equal(v1, '0.6.0');
+  assert.equal(v1, '0.6.1');
 });
 
 test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
@@ -82,7 +82,7 @@ test('offline: SW precaches the app; library, a stored book and the player load 
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
   await page.goto(BASE + '#/settings'); await ready(page);
-  assert.equal(await page.textContent('#version'), '0.6.0');
+  assert.equal(await page.textContent('#version'), '0.6.1');
   await context.close();
 });
 
@@ -424,7 +424,7 @@ test('settings: storage, persisted status, version, furthest threshold saved', a
   assert.match(await page.textContent('#usage'), /no/);
   assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
   assert.equal(await page.textContent('#backend'), 'OPFS');
-  assert.equal(await page.textContent('#version'), '0.6.0');
+  assert.equal(await page.textContent('#version'), '0.6.1');
   assert.equal(await page.inputValue('#furthest'), '60');
   await page.fill('#furthest', '120');
   await page.press('#furthest', 'Enter');
@@ -1889,7 +1889,7 @@ test('backup: export everything → wipe → import restores 100%; twice adds no
   assert.match(file.name, /^folio-rezerve-\d{4}-\d\d-\d\d\.json$/);
   const data = JSON.parse(file.text);
   assert.deepEqual(Object.keys(data), ['format', 'schemaVersion', 'appVersion', 'exportedAt', 'sources', 'annotations', 'settings']);
-  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.6.0']);
+  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.6.1']);
   assert.equal(data.sources.length, 2);
   for (const s of data.sources) assert.ok(!('coverBlob' in s) && !('fileIds' in s), 'metadata only');
   const au = data.sources.find(s => s.kind === 'audiobook');
@@ -2869,6 +2869,244 @@ test('real book (local only): foliate opens it, pages 20 times without stalls, j
   assert.ok(hidden[0] > 100 && hidden[0] < hidden[1]);
   await openAa(page); await page.click('#hide-scans'); await closeAa(page);
   assert.deepEqual(csp, []);
+  await context.close();
+});
+
+// ---------------------------------------------------------------- 0.6.1: YouTube prototype (lab, step Y0)
+// YouTube is stubbed: the embed page, iframe_api, oEmbed and thumbnails are served from tests/yt by routes,
+// so the lab pages (and their own CSP) are exercised without the network.
+const YT_FAKE_PLAYER = fs.readFileSync(path.join(__dirname, 'yt/fake-player.html'), 'utf8');
+const YT_FAKE_API = fs.readFileSync(path.join(__dirname, 'yt/fake-iframe-api.js'), 'utf8');
+async function ytPage({ mode = 'A', v = '', extra = {}, oembed = 'ok' } = {}) {
+  const context = await browser.newContext({ ...IPHONE, serviceWorkers: 'block', ...extra });
+  const seen = [];
+  await context.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, route => {
+    const url = route.request().url(); seen.push(url);
+    if (url.startsWith('https://www.youtube-nocookie.com/embed/')) return route.fulfill({ contentType: 'text/html', body: YT_FAKE_PLAYER });
+    if (url === 'https://www.youtube.com/iframe_api') return route.fulfill({ contentType: 'text/javascript', body: YT_FAKE_API });
+    if (url.startsWith('https://www.youtube.com/oembed')) {
+      if (oembed === 'fail') return route.abort('failed'); // what a CORS refusal looks like to the page: TypeError
+      const id = new URL(new URL(url).searchParams.get('url')).searchParams.get('v');
+      return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ title: 'oEmbed nosaukums ' + id, author_name: 'oEmbed kanāls' }) });
+    }
+    if (url.startsWith('https://i.ytimg.com/')) return route.fulfill({ contentType: 'image/png', body: fs.readFileSync(path.join(ROOT, 'icons/icon-192.png')) });
+    return route.abort();
+  });
+  const page = await context.newPage();
+  const csp = [], errors = [];
+  page.on('console', m => { if (/Content Security Policy|Refused to/.test(m.text())) csp.push(m.text()); });
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(BASE + `lab/${mode === 'B' ? 'youtube-api' : 'youtube'}.html${v ? '?v=' + encodeURIComponent(v) : ''}`);
+  return { context, page, csp, errors, seen };
+}
+const ytFrame = page => page.frames().find(f => f.url().startsWith('https://www.youtube-nocookie.com/embed/'));
+// ready = the player said onReady and the readout (refreshed every 100 ms) shows its title
+const ytReady = page => page.waitForFunction(() => document.body.dataset.ytReady === '1' && document.querySelector('#ro-title').textContent === window.ytLab.st.title && window.ytLab.st.title, null, { timeout: 10000 });
+const ytSt = page => page.evaluate(() => { const s = window.ytLab.st; return { t: s.currentTime, est: s.estimate(), d: s.duration, state: s.playerState, rate: s.playbackRate, title: s.title, total: s.total, error: s.error, flags: s.flags.slice() }; });
+const ytWait = (page, fn, arg, ms = 8000) => page.waitForFunction(new Function('a', `const s = window.ytLab.st; return (${fn})(s, a);`), arg, { timeout: ms });
+
+test('YouTube lab: link parsing (watch, youtu.be, shorts, live, embed, t=/start= formats)', async () => {
+  const { context, page } = await ytPage();
+  const r = await page.evaluate(() => {
+    const p = window.ytLab.parseYouTube, t = window.ytLab.parseTime;
+    const cases = [
+      'https://www.youtube.com/watch?v=M7lc1UVf-VE', 'https://m.youtube.com/watch?feature=share&v=M7lc1UVf-VE&t=90',
+      'https://youtu.be/M7lc1UVf-VE?t=1m30s', 'youtu.be/M7lc1UVf-VE?si=abc&t=1h2m3s', 'https://www.youtube.com/shorts/abcDEF12345',
+      'https://www.youtube.com/live/abcDEF12345?si=x', 'https://www.youtube-nocookie.com/embed/abcDEF12345?start=45',
+      'https://www.youtube.com/embed/abcDEF12345?start=45&rel=0', 'https://music.youtube.com/watch?v=abcDEF12345&t=30s',
+      'https://www.youtube.com/watch?v=abcDEF12345#t=2m', 'abcDEF12345', ' https://youtu.be/abcDEF12345 ',
+      'https://example.com/watch?v=abcDEF12345', 'https://www.youtube.com/watch?v=short', 'nav saite', '',
+    ];
+    return { parsed: cases.map(c => p(c)), times: ['90', '90s', '1m30s', '1h2m3s', '2m', '1:30', '1:02:03', 'x', ''].map(t),
+      clock: [0, 5.04, 90, 3723.46, null].map(window.ytLab.fmtClock) };
+  });
+  assert.deepEqual(r.parsed, [
+    { id: 'M7lc1UVf-VE', start: 0 }, { id: 'M7lc1UVf-VE', start: 90 }, { id: 'M7lc1UVf-VE', start: 90 }, { id: 'M7lc1UVf-VE', start: 3723 },
+    { id: 'abcDEF12345', start: 0 }, { id: 'abcDEF12345', start: 0 }, { id: 'abcDEF12345', start: 45 }, { id: 'abcDEF12345', start: 45 },
+    { id: 'abcDEF12345', start: 30 }, { id: 'abcDEF12345', start: 120 }, { id: 'abcDEF12345', start: 0 }, { id: 'abcDEF12345', start: 0 },
+    null, null, null, null,
+  ]);
+  assert.deepEqual(r.times, [90, 90, 90, 3723, 120, 90, 3723, null, null]);
+  assert.deepEqual(r.clock, ['00:00:00.0', '00:00:05.0', '00:01:30.0', '01:02:03.5', '—']);
+  // the prefilled link works at once, and the parsed id/start are shown
+  assert.equal(await page.inputValue('#yt-url'), 'https://www.youtube.com/watch?v=M7lc1UVf-VE&t=30');
+  assert.equal(await page.textContent('#yt-parsed'), 'ID: M7lc1UVf-VE · sākums: 30 s (00:00:30.0)');
+  await page.fill('#yt-url', 'https://example.com/x');
+  assert.equal(await page.textContent('#yt-parsed'), 'Saiti nevar atpazīt');
+  await context.close();
+});
+
+test('YouTube lab A: postMessage driver (listening retry, readout, controls, paste, notes, oEmbed, ad log), strict CSP', async () => {
+  const { context, page, csp, errors, seen } = await ytPage({ extra: { permissions: ['clipboard-read', 'clipboard-write'] } });
+  await ytReady(page);
+  // the fake ignores the first two "listening" messages: the page has to repeat it; iframe URL as specified
+  const frame = ytFrame(page);
+  const got = await frame.evaluate(() => window.__got.map(d => d.event + (d.func ? ':' + d.func + ':' + d.args : '')));
+  assert.deepEqual(got.slice(0, 3), ['listening', 'listening', 'listening']);
+  assert.ok(got.includes('command:addEventListener:onStateChange'), got.join());
+  const src = new URL(frame.url());
+  assert.equal(src.pathname, '/embed/M7lc1UVf-VE');
+  assert.deepEqual(Object.fromEntries(src.searchParams), { enablejsapi: '1', playsinline: '1', origin: new URL(BASE).origin, rel: '0', start: '30' });
+  assert.equal(await page.textContent('#ro-title'), 'Testa video M7lc1UVf-VE');
+  assert.equal(await page.textContent('#ro-author'), 'Testa kanāls');
+  assert.equal(await page.textContent('#ro-duration'), '00:10:00.0');
+  assert.equal(await page.textContent('#ro-time'), '00:00:30.0');
+  // no YouTube script on mode-A pages
+  assert.deepEqual(await page.$$eval('script', s => s.map(x => x.src).filter(x => !x.startsWith(location.origin))), []);
+  // play: time runs, messages are counted
+  await page.click('#yt-play');
+  await ytWait(page, s => s.playerState === 1 && s.currentTime > 31);
+  assert.equal(await page.textContent('#yt-play'), 'Pauze');
+  assert.match(await page.textContent('#ro-state'), /^atskaņo \(1\)$/);
+  assert.match(await page.textContent('#ro-mps'), /^[1-9]\d* \/s \(kopā \d+\)$/);
+  assert.match(await page.textContent('#ro-since'), /^0\.\d s$/);
+  // −15 / +30 / start / rate
+  let s = await ytSt(page);
+  await page.click('#yt-fwd');
+  await ytWait(page, (s, t) => s.currentTime > t + 25, s.t);
+  s = await ytSt(page);
+  await page.click('#yt-back');
+  await ytWait(page, (s, t) => s.currentTime < t - 10, s.t);
+  await page.click('[data-rate="1.5"]');
+  await page.waitForFunction(() => document.querySelector('#ro-rate').textContent === '1,5×');
+  assert.equal(await page.getAttribute('[data-rate="1.5"]', 'class'), 'on');
+  await page.click('[data-rate="1"]');
+  await ytWait(page, s => s.playbackRate === 1);
+  await page.click('#yt-start');
+  await ytWait(page, s => s.currentTime < 31.5);
+  // note: pause, sheet, time at tap and 1 s after pause, save → plays again
+  await ytWait(page, s => s.currentTime > 32);
+  await page.click('#yt-note');
+  await page.waitForSelector('#sheet.open');
+  await ytWait(page, s => s.playerState === 2);
+  await page.fill('#sheet-text', 'Svarīga vieta');
+  await page.waitForTimeout(1100);
+  await page.click('#sheet-save');
+  await ytWait(page, s => s.playerState === 1);
+  const notes = await page.evaluate(() => JSON.parse(localStorage.getItem('folio-lab-yt-notes')));
+  assert.equal(notes.length, 1);
+  const n = notes[0];
+  assert.equal(n.text, 'Svarīga vieta'); assert.equal(n.video, 'M7lc1UVf-VE'); assert.equal(n.mode, 'A');
+  assert.ok(Math.abs(n.after - n.tapEst) <= 1 && Math.abs(n.t - n.after) < 0.01, JSON.stringify(n));
+  assert.match(await page.textContent('#yt-notes li'), /Svarīga vieta[\s\S]*piesitot \d\d:\d\d:\d\d\.\d \(aprēķins [\d:.]+\) · 1 s pēc pauzes [\d:.]+ · starpība -?\d+\.\d s · A/);
+  // tap the note → seek there and play
+  await page.click('#yt-fwd');
+  await ytWait(page, (s, t) => s.currentTime > t + 20, n.t);
+  await page.click('#yt-notes li .grow');
+  await ytWait(page, (s, t) => s.playerState === 1 && Math.abs(s.currentTime - t) < 1, n.t);
+  // metadata: player and oEmbed (CORS allowed by the stub), thumbnail from i.ytimg.com
+  await page.click('#yt-meta-btn-player');
+  assert.equal(await page.textContent('#yt-meta-player'), 'Testa video M7lc1UVf-VE — Testa kanāls');
+  await page.click('#yt-meta-btn-oembed');
+  await page.waitForFunction(() => /oEmbed nosaukums M7lc1UVf-VE — oEmbed kanāls \(\d+ ms\)/.test(document.querySelector('#yt-meta-oembed').textContent));
+  assert.ok(await page.$eval('#yt-thumb', i => i.complete && i.naturalWidth > 0));
+  assert.ok(seen.some(u => u.startsWith('https://i.ytimg.com/vi/M7lc1UVf-VE/')));
+  // log: collapsible, last 30 events, copy
+  await page.click('#yt-log-box summary');
+  await page.waitForTimeout(200);
+  const log = (await page.textContent('#yt-log')).split('\n');
+  assert.ok(log.length <= 30 && log.some(l => /infoDelivery currentTime=/.test(l)), log.join('\n'));
+  await page.click('#yt-copy');
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(clip, /^Folio YouTube prototips, režīms A[\s\S]*Pēdējie 30 notikumi:\n/);
+  // "Ielīmēt saiti" reads the clipboard and opens the video
+  await page.evaluate(() => navigator.clipboard.writeText('https://youtu.be/abcDEF12345?t=1m5s'));
+  await page.click('#yt-paste');
+  await page.waitForFunction(() => window.ytLab.st.video?.id === 'abcDEF12345' && document.body.dataset.ytReady === '1');
+  assert.equal(await page.textContent('#yt-parsed'), 'ID: abcDEF12345 · sākums: 65 s (00:01:05.0)');
+  await page.waitForFunction(() => document.querySelector('#ro-time').textContent === '00:01:05.0');
+  assert.equal(await page.$$eval('#yt-notes li', l => l.length), 0); // notes are per video
+  assert.equal(await page.getAttribute('#other-mode', 'href'), 'youtube-api.html?v=' + encodeURIComponent('https://youtu.be/abcDEF12345?t=1m5s'));
+  // ad awareness: duration and time jump in the first seconds → flagged in the log
+  await page.fill('#yt-url', 'https://www.youtube.com/watch?v=adsvideo001');
+  await page.click('#yt-open');
+  await ytReady(page);
+  await page.click('#yt-play');
+  await ytWait(page, s => s.flags.length >= 2, null, 12000);
+  const flags = (await ytSt(page)).flags.join('\n');
+  assert.match(flags, /ilgums mainījās 00:00:15\.0 → 00:10:00\.0 \(reklāma\?\)/);
+  assert.match(flags, /laiks atlēca atpakaļ/);
+  assert.match(await page.textContent('#yt-flags'), /^Pazīmes: [1-9]/);
+  await page.click('#yt-play');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'yt-a.png'), fullPage: true });
+  assert.deepEqual(csp, []); assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('YouTube lab: error codes in Latvian, clipboard fallback, oEmbed failure text', async () => {
+  const { context, page, csp } = await ytPage({ v: 'https://youtu.be/blockedvid0', oembed: 'fail' });
+  await page.waitForSelector('#yt-error:not([hidden])');
+  assert.equal(await page.textContent('#yt-error'), '150 – īpašnieks aizliedzis iegulšanu (embedding forbidden) – vai YouTube atteica atskaņot šai ierīcei/tīklam');
+  await page.waitForFunction(() => document.querySelector('#ro-error').textContent === '150 – īpašnieks aizliedzis iegulšanu (embedding forbidden) – vai YouTube atteica atskaņot šai ierīcei/tīklam');
+  assert.deepEqual(await page.evaluate(() => [2, 5, 100, 101, 153, 7].map(window.ytLab.errorText)), [
+    '2 – nederīgs parametrs (nepareizs video ID)', '5 – HTML5 atskaņotāja kļūda (šo video nevar atskaņot šeit)',
+    '100 – video nav atrasts (izdzēsts vai privāts)', '101 – īpašnieks aizliedzis iegulšanu (embedding forbidden)',
+    '153 – atskaņotāja konfigurācijas kļūda (trūkst Referer / origin)', '7 – nezināma kļūda']);
+  // no clipboard permission → the field gets focus and a hint
+  await page.click('#yt-paste');
+  await page.waitForSelector('.toast:not([hidden])');
+  assert.match(await page.textContent('.toast'), /Ielīmē saiti laukā pats/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'yt-url');
+  await page.click('#yt-meta-btn-oembed');
+  await page.waitForFunction(() => /^Kļūda: /.test(document.querySelector('#yt-meta-oembed').textContent));
+  assert.match(await page.textContent('#yt-meta-oembed'), /^Kļūda: TypeError: .+ \(CORS vai CSP/);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'yt-error.png') });
+  assert.ok(csp.every(m => !/script-src/.test(m)), csp.join('\n'));
+  await context.close();
+});
+
+test('YouTube lab B: official-API page uses the same UI through YT.Player; mode A page blocks iframe_api', async () => {
+  const { context, page, csp, errors } = await ytPage({ mode: 'B', v: 'https://youtu.be/abcDEF12345?t=10' });
+  await ytReady(page);
+  assert.ok(await page.evaluate(() => window.YT?.fake === true));
+  assert.equal(await page.textContent('#ro-title'), 'Testa video abcDEF12345');
+  await page.click('#yt-play');
+  await ytWait(page, s => s.playerState === 1 && s.currentTime > 11);
+  assert.match(await page.textContent('#ro-mps'), /^[1-9]\d* \/s/); // raw widget messages are counted in mode B too
+  await page.click('[data-rate="2"]');
+  await ytWait(page, s => s.playbackRate === 2);
+  await page.click('#yt-note');
+  await page.waitForSelector('#sheet.open');
+  await page.fill('#sheet-text', 'B piezīme');
+  await page.click('#sheet-save');
+  await page.waitForSelector('#yt-notes li');
+  assert.match(await page.textContent('#yt-notes li'), /B piezīme[\s\S]* · B\s+✕$/);
+  assert.equal(await page.getAttribute('#other-mode', 'href'), 'youtube.html?v=' + encodeURIComponent('https://youtu.be/abcDEF12345?t=10'));
+  await page.click('#yt-play');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'yt-b.png') });
+  assert.deepEqual(csp, []); assert.deepEqual(errors, []);
+  // the mode-A page's CSP refuses YouTube's script even if something tried to load it
+  await page.click('#other-mode');
+  await page.waitForURL(/lab\/youtube\.html\?v=/);
+  await ytReady(page);
+  const blocked = await page.evaluate(() => new Promise(r => { const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.onload = () => r('loaded'); s.onerror = () => r('blocked'); document.head.append(s); }));
+  assert.equal(blocked, 'blocked');
+  assert.ok(csp.some(m => /iframe_api/.test(m)));
+  await context.close();
+});
+
+test('YouTube lab: landscape layout side by side, portrait stacked, linked from the lab index', async () => {
+  const { context, page } = await ytPage({ extra: { viewport: { width: 852, height: 393 } } });
+  await ytReady(page);
+  const box = sel => page.$eval(sel, e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width }; });
+  let l = await box('.yt-left'), r = await box('.yt-right');
+  assert.ok(r.x >= l.x + l.w && Math.abs(r.y - l.y) < 40, JSON.stringify({ l, r }));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  // scrolled to the player, video + all controls fit on the short landscape screen
+  await page.evaluate(() => scrollTo(0, document.querySelector('.yt-layout').offsetTop - 52));
+  await page.waitForTimeout(150);
+  const note = await page.$eval('#yt-note', e => e.getBoundingClientRect().bottom);
+  assert.ok(note <= 393, 'note button visible in landscape: ' + note);
+  assert.ok((await box('.yt-frame')).w >= 240);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'yt-landscape.png') });
+  await page.setViewportSize({ width: 393, height: 852 });
+  l = await box('.yt-left'); r = await box('.yt-right');
+  assert.ok(r.y > l.y && Math.abs(r.x - l.x) < 2, JSON.stringify({ l, r }));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.goto(BASE + 'lab/index.html');
+  await page.click('a[href="youtube.html"]');
+  await ytReady(page);
+  assert.equal(await page.title(), 'Folio – YouTube (A)');
   await context.close();
 });
 

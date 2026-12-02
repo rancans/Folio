@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>fake YouTube embed</title>
+<style>html,body{margin:0;height:100%;background:#111;color:#eee;font:14px system-ui;display:flex;align-items:center;justify-content:center;text-align:center}</style></head>
+<body><div><b>Testa atskaņotājs</b><br><span id="s"></span></div>
+<script>
+// Test stand-in for https://www.youtube-nocookie.com/embed/<id>: speaks the widget postMessage protocol
+// (listening → initialDelivery/onReady/infoDelivery, command → playVideo/pauseVideo/seekTo/setPlaybackRate).
+// Special ids: blockedvid0 → onError 150; adsvideo001 → a 5 s "ad" (duration 15) before the 600 s video.
+const id = location.pathname.split('/').pop();
+const q = new URLSearchParams(location.search);
+const origin = q.get('origin');
+let t = +q.get('start') || 0, state = -1, rate = 1, dur = 600, timer = null, target = null, ad = id === 'adsvideo001';
+if (ad) { dur = 15; t = 0; }
+window.__got = []; let listening = 0;
+const send = (event, info) => target && target.postMessage(JSON.stringify({ event, info, id: 1, channel: 'widget' }), origin);
+const deliver = (extra = {}) => send('infoDelivery', { currentTime: t, duration: dur, playerState: state, playbackRate: rate, currentTimeLastUpdated_: Date.now() / 1000, ...extra });
+const show = () => { document.getElementById('s').textContent = `${id} · ${t.toFixed(1)} s · ${state}`; };
+const setState = s => { state = s; send('onStateChange', s); deliver(); show(); };
+function play() {
+  if (timer) return;
+  setState(1);
+  timer = setInterval(() => {
+    t += 0.25 * rate;
+    if (ad && t >= 5) { ad = false; dur = 600; t = +q.get('start') || 0; }
+    deliver(); show();
+  }, 250);
+}
+function pause() { clearInterval(timer); timer = null; setState(2); }
+addEventListener('message', e => {
+  if (e.origin !== origin) return;            // like YouTube: only the page named in origin=
+  const d = JSON.parse(e.data);
+  window.__got.push(d);
+  if (d.event === 'listening') {
+    if (++listening < 3) return;              // ignore the first two: the page must repeat "listening"
+    if (target) return;
+    target = e.source;
+    send('initialDelivery', { currentTime: t, duration: dur, playerState: state, playbackRate: rate, videoData: { video_id: id, title: 'Testa video ' + id, author: 'Testa kanāls' } });
+    if (id === 'blockedvid0') { send('onError', 150); return; }
+    send('onReady', { apiInterfaces: ['playVideo', 'pauseVideo', 'seekTo', 'setPlaybackRate'] });
+    deliver({ videoData: { video_id: id, title: 'Testa video ' + id, author: 'Testa kanāls' } });
+    show();
+    return;
+  }
+  if (d.event !== 'command') return;
+  if (d.func === 'playVideo') play();
+  else if (d.func === 'pauseVideo') pause();
+  else if (d.func === 'seekTo') { t = Math.min(dur, Math.max(0, +d.args[0])); deliver(); show(); }
+  else if (d.func === 'setPlaybackRate') { rate = +d.args[0]; send('onPlaybackRateChange', rate); deliver(); }
+});
+show();
+</script>
+</body></html>
