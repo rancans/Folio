@@ -1,6 +1,6 @@
 // Service worker: precache every app + vendor file in a versioned cache, serve cache-first.
 // Keep VERSION in sync with js/version.js; tests check that every shipped file is listed in FILES.
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const CACHE = 'folio-' + VERSION;
 // lab/ (phase-0 risk tests) is deliberately not precached: it works online only.
 const FILES = [
@@ -20,6 +20,7 @@ const FILES = [
   'js/import.js',
   'js/audio-engine.js',
   'js/furthest.js',
+  'js/note-sheet.js',
   'js/gestures.js',
   'js/epub-foliate.js',
   'js/screens/library.js',

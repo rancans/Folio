@@ -161,17 +161,25 @@ body.has-mini .screen { padding-bottom: calc(96px + env(safe-area-inset-bottom))
 .group-foot { margin: 6px 32px 20px; font-size: 13px; color: var(--muted); }
 .notes-list { padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
 .notes-list .section-title { padding: 6px 4px 0; margin: 0; }
-.note-card { position: relative; display: flex; flex-direction: column; gap: 6px; background: var(--card); border-radius: 14px; padding: 14px 44px 14px 14px; color: var(--text); }
+.note-card { position: relative; display: flex; flex-direction: column; gap: 6px; background: var(--card); border-radius: 14px; padding: 14px; color: var(--text);
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-y; transition: transform .15s ease; }
+.note-card.swiping { transition: none; box-shadow: 8px 0 0 -2px var(--danger); }
 .note-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .note-time { font-size: 15px; font-weight: 700; color: var(--orange-text); font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 6px; }
 .note-time svg { width: 14px; height: 14px; }
-.note-quote { font-size: 15px; color: var(--muted); font-style: italic; }
+.note-quote { margin: 0; padding: 2px 0 2px 12px; border-left: 3px solid #FFCC00; font-family: Georgia, "Iowan Old Style", serif; font-size: 15px; line-height: 1.45; color: var(--text); white-space: pre-wrap; }
+.note-loc { font-size: 13px; font-weight: 600; color: var(--muted); }
 .note-date { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .note-text { font-size: 16px; line-height: 1.4; white-space: pre-wrap; }
 .note-tags { display: flex; gap: 6px; flex-wrap: wrap; }
 .note-tags span { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: var(--tag-bg); color: var(--tag-text); }
-.note-del { position: absolute; top: 4px; right: 0; background: transparent; color: var(--muted); font-size: 15px; }
-.empty-notes, .foot-note { padding: 8px 20px; }
+.empty-notes { padding: 8px 20px; }
+.sort-hint { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.screen-notes .notes-list { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+.export-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--bar-bg);
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-top: 1px solid var(--hair); display: flex; flex-direction: column; gap: 8px; }
+.export-bar button { height: 52px; border-radius: 14px; font-size: 17px; gap: 8px; }
+.export-note { text-align: center; font-size: 12px; color: var(--muted); }
 
 /* ---------- player ---------- */
 .player { display: flex; flex-direction: column; gap: 18px; padding: 8px 24px 24px; max-width: 520px; margin: 0 auto; min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
@@ -281,22 +289,63 @@ ul.option-list li { padding: 0; }
 .check-row input { width: 22px; height: 22px; accent-color: var(--danger); }
 .toast { position: fixed; left: 50%; bottom: calc(110px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: rgba(0,0,0,.82); color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 14px; z-index: 200; pointer-events: none; max-width: calc(100% - 32px); }
 
-/* ---------- reader (0.0.4 behaviour; redesign in phase 3) ---------- */
-.screen-book { position: fixed; inset: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: #fff; }
-body[data-route="book"] { overflow: hidden; }
-#status { height: 22px; line-height: 22px; padding: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.reader-tools { display: flex; gap: 6px; padding: 4px 8px; align-items: center; flex-wrap: wrap; }
-.reader-tools button { padding: 0 10px; }
-.reader-bar { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 4px; }
-.reader-bar h1 { font-size: 17px; font-weight: 600; flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.reader-bar .back { display: flex; align-items: center; min-height: 44px; font-size: 17px; color: var(--accent-text); }
-.reader-bar .back svg { color: var(--accent); }
-.reader-bar #notes-link { width: auto; padding: 0 8px; gap: 2px; font-size: 15px; font-weight: 600; color: var(--accent-text); }
-#viewer { flex: 1 1 0; min-height: 0; position: relative; background: #FFFFFF; /* = book background */ overflow: hidden; touch-action: pan-y pinch-zoom; }
+/* ---------- reader (makets/Reader.dc.html) ---------- */
+/* page theme tokens: the bar, status and page share them (set by data-theme on the screen) */
+.screen-book { --page-bg: #FFFFFF; --page-text: #1C1C1E; --page-muted: #6C6C70; --page-bar: rgba(255,255,255,0.82); --page-hair: rgba(60,60,67,0.12); --page-accent: #007AFF; --page-track: rgba(60,60,67,0.18); }
+.screen-book[data-theme="sepia"] { --page-bg: #FBF6EC; --page-text: #2B2118; --page-muted: #7A6A58; --page-bar: rgba(251,246,236,0.82); --page-hair: rgba(122,106,88,0.2); --page-track: rgba(122,106,88,0.2); }
+.screen-book[data-theme="dark"] { --page-bg: #000000; --page-text: #DCDCE0; --page-muted: #8E8E93; --page-bar: rgba(28,28,30,0.82); --page-hair: rgba(84,84,88,0.45); --page-accent: #0A84FF; --page-track: rgba(142,142,147,0.3); color-scheme: dark; }
+.screen-book { position: fixed; inset: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--page-bg); color: var(--page-text); }
+body[data-route="book"] { overflow: hidden; background: var(--page-bg, #fff); }
+.reader-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 52px; padding: 0 8px; }
+.reader-bar h1 { font-size: 15px; font-weight: 600; flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--page-text); }
+.reader-bar .icon-btn { color: var(--page-accent); }
+.rb-actions { display: flex; align-items: center; }
+.aa-btn { font-size: 17px; font-weight: 600; }
+.notes-btn { width: auto !important; padding: 0 6px !important; gap: 2px; font-size: 15px; font-weight: 600; }
+.reader-status { flex: none; padding: 8px 28px calc(10px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: var(--page-muted); background: var(--page-bg); }
+.rs-track { height: 3px; border-radius: 2px; background: var(--page-track); overflow: hidden; }
+#rs-fill { height: 3px; border-radius: 2px; background: var(--page-muted); width: 0; }
+.rs-row { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+#status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* selection pill below the selection */
+.sel-pill { position: fixed; z-index: 50; display: none; background: #FFFFFF; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.18); overflow: hidden; }
+.sel-pill.show { display: flex; }
+.sel-pill button { height: 44px; min-height: 44px; padding: 0 16px; border-radius: 0; background: transparent; font-size: 15px; font-weight: 600; color: #1C1C1E; gap: 6px; }
+.sel-pill button + button { border-left: 1px solid rgba(60,60,67,0.12); color: #0066D6; }
+.hl-dot { width: 14px; height: 14px; border-radius: 7px; background: #FFCC00; }
+.screen-book[data-theme="dark"] .sel-pill { background: #2C2C2E; }
+.screen-book[data-theme="dark"] .sel-pill button { color: #fff; }
+.screen-book[data-theme="dark"] .sel-pill button + button { color: #64A8FF; border-left-color: rgba(84,84,88,0.6); }
+/* Aa sheet */
+.aa-size { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.aa-size input { flex: 1; }
+.aa-small { font-size: 14px; }
+.aa-big { font-size: 24px; }
+.aa-val { text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: -4px; }
+.aa-label { font-size: 13px; color: var(--muted); margin: 14px 4px 6px; }
+.theme-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.theme-sw { flex-direction: column; gap: 2px; height: 64px; border-radius: 12px; font-size: 13px; border: 2px solid var(--hair); }
+.theme-sw span { font-family: Georgia, "Iowan Old Style", serif; font-size: 20px; font-weight: 600; }
+.theme-light { background: #FFFFFF; color: #1C1C1E; }
+.theme-sepia { background: #FBF6EC; color: #2B2118; }
+.theme-dark { background: #000000; color: #DCDCE0; }
+.theme-sw[aria-pressed="true"] { border-color: var(--accent); }
+.segmented.seg3 { margin: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; margin-top: 12px; font-size: 16px; }
+.switch-row input { -webkit-appearance: none; appearance: none; width: 51px; height: 31px; border-radius: 16px; background: var(--track); position: relative; margin: 0; flex: none; cursor: pointer; transition: background .2s; }
+.switch-row input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.2); transition: transform .2s; }
+.switch-row input:checked { background: var(--done); }
+.switch-row input:checked::after { transform: translateX(20px); }
+/* book note sheet (quote + comment + tags) */
+.book-note { height: auto; min-height: min(420px, 90dvh); }
+.bn-quote { margin: 0 !important; padding: 8px 12px !important; border-left: 3px solid #FFCC00 !important; background: var(--bg); border-radius: 0 10px 10px 0; color: var(--text) !important; font-family: Georgia, "Iowan Old Style", serif; font-size: 15px; line-height: 1.45; max-height: 22vh !important; }
+.bn-where { font-size: 12px; color: var(--muted); }
+.bn-delete { align-self: flex-start; background: transparent; padding: 0 4px; }
+.as-title { text-align: center; }
+#viewer { flex: 1 1 0; min-height: 0; position: relative; background: var(--page-bg); /* = book background (set inline too) */ overflow: hidden; touch-action: pan-y pinch-zoom; }
 /* The engine host (foliate-view is an inline custom element) gets a definite size from the absolutely positioned
    box; WebKit may resolve a percentage of a flex item as auto (the paginator uses container-type: size). */
 #viewer > * { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-#sel-btn { position: fixed; z-index: 50; display: none; background: var(--accent); color: #fff; font-weight: 600; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
 .toc-sheet { height: 80vh; height: 80dvh; display: flex; flex-direction: column; gap: 6px; }
 .toc-sheet .card { margin: 0; background: var(--bg); }
 /* lesson from 0.0.5: `ul.list { overflow: hidden }` is more specific than a plain `.toc-list` rule, so every
@@ -309,7 +358,7 @@ body[data-route="book"] { overflow: hidden; }
 .chrome {
   position: fixed; top: 0; left: 0; right: 0; z-index: 30;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 4px env(safe-area-inset-left);
-  background: var(--bar-bg); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 1px 0 var(--hair);
+  background: var(--page-bar); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 1px 0 var(--page-hair);
   transform: translateY(0); transition: transform .2s ease;
   touch-action: none;
 }
@@ -322,5 +371,8 @@ body[data-route="book"] { overflow: hidden; }
   display: flex; align-items: flex-start; justify-content: center;
   touch-action: none; -webkit-tap-highlight-color: transparent; cursor: grab;
 }
-.grabber .pill { display: block; width: 36px; height: 5px; margin-top: 6px; border-radius: 3px; background: #1C1C1E; opacity: .35; box-shadow: 0 0 0 1px rgba(255,255,255,.6); }
+.grabber .pill { display: block; width: 36px; height: 5px; margin-top: 6px; border-radius: 3px; background: var(--page-text); opacity: .35; box-shadow: 0 0 0 1px color-mix(in srgb, var(--page-bg) 60%, transparent); }
 .grabber:focus-visible .pill { opacity: .8; outline: 2px solid var(--accent); outline-offset: 3px; }
+/* notes: the mini player sits above the export bar */
+body[data-route="notes"] .mini-player { bottom: calc(124px + env(safe-area-inset-bottom)); }
+body.has-mini .screen-notes .notes-list { padding-bottom: calc(220px + env(safe-area-inset-bottom)); }

@@ -7,11 +7,12 @@
 //                 pos is kind specific: ebook → CFI string; audiobook → {file: index, t: seconds}
 //                 audiobook furthest = {pos: {file, t}, absSec, updatedAt} (continuous-listening rule, furthest.js);
 //                 rate?: playback speed for this book
+//                 reader?: ebook look {font: %, lh: 0..2, margin: 0..2, hideScans} (theme is the global setting)
 //                 chapters (audiobook): [{title, file, t, abs}] (0.1.0 records: {title, file, start})
 //                 removedAt: the source was deleted but its notes were kept (tombstone, hidden in the library)
 //   files        {id, sourceId, order, name, mime, size, durationSec?, backend: 'opfs-writable'|'opfs-worker'|'idb'}
 //                 the bytes live in store.js (OPFS file named by id, or the `blobs` store below)
-//   annotations  {id, sourceId, type: 'note'|'highlight'|'bookmark', pos, quote?, comment, tags[], chapter?,
+//   annotations  {id, sourceId, type: 'note'|'highlight'|'bookmark', pos, quote?, comment, tags[], chapter?, page?,
 //                 createdAt, updatedAt, deleted?}
 //   settings     {key, value}
 //   blobs        IndexedDB fallback for file bytes (out-of-line key = file id)
@@ -133,6 +134,7 @@ export const annotations = {
     const t = now();
     const a = { id: data.id ?? newId('a-'), sourceId: data.sourceId, type: data.type ?? 'note', pos: data.pos,
       quote: data.quote ?? '', comment: data.comment ?? '', tags: data.tags ?? [], chapter: data.chapter ?? '',
+      ...(data.page != null ? { page: String(data.page) } : {}),
       createdAt: data.createdAt ?? t, updatedAt: t };
     await tx('annotations', 'readwrite', s => s.annotations.add(a));
     return a;
@@ -159,6 +161,8 @@ export const DEFAULTS = {
   furthestThresholdSec: 60, // phase 2: how far back a jump must go before "furthest position" is offered
   readerFont: 100,
   readerHideScans: false,
+  readerTheme: 'light',     // phase 3: 'light' | 'sepia' | 'dark' (global); size/spacing/margins are per book
+  notesSort: 'place',       // notes screen: 'place' | 'time'
   audioRate: 1,
 };
 export const settings = {

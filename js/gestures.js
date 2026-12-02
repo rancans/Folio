@@ -16,40 +16,42 @@ export function attachGestures(target, { getOffsetX = () => 0, getSelection, onT
   let lastTouch = 0;
   const hasSel = () => { const sel = getSelection?.(); return !!sel && !sel.isCollapsed && String(sel).trim() !== ''; };
 
-  const begin = (x, sx, sy) => { s = { x, sx, sy, t: Date.now(), sel: hasSel() }; };
-  const finish = (x, sx, sy) => {
+  // durations use the events' own timestamps (when the input happened), not the time the handler ran: under a
+  // long layout task the touchend handler can run late, and a quick tap must not count as a long press.
+  const begin = (x, sx, sy, ts, y) => { s = { x, y, sx, sy, t: ts, sel: hasSel() }; };
+  const finish = (x, sx, sy, ts, y) => {
     if (!s) return;
     const st = s; s = null;
-    const dx = sx - st.sx, dy = sy - st.sy, dt = Date.now() - st.t;
+    const dx = sx - st.sx, dy = sy - st.sy, dt = ts - st.t;
     // a tap that ends (dismisses) a selection, or a gesture that created one, is not a page turn
     if (st.sel || hasSel()) return;
     if (onSwipe && Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > 1.5 * Math.abs(dy) && dt < SWIPE_MAX_MS) {
       onSwipe(dx < 0 ? 'next' : 'prev');
       return;
     }
-    if (Math.abs(dx) < TAP_MAX_MOVE && Math.abs(dy) < TAP_MAX_MOVE && dt < TAP_MAX_MS) onTap?.(x + getOffsetX());
+    if (Math.abs(dx) < TAP_MAX_MOVE && Math.abs(dy) < TAP_MAX_MOVE && dt < TAP_MAX_MS) onTap?.(x + getOffsetX(), { x, y });
   };
 
   target.addEventListener('touchstart', e => {
     lastTouch = Date.now();
     if (e.touches.length !== 1) { s = null; return; }
     const t = e.touches[0];
-    begin(t.clientX, t.screenX, t.screenY);
+    begin(t.clientX, t.screenX, t.screenY, e.timeStamp, t.clientY);
   }, { passive: true });
   target.addEventListener('touchend', e => {
     lastTouch = Date.now();
     if (e.touches.length) { s = null; return; }
     const t = e.changedTouches[0];
-    if (t) finish(t.clientX, t.screenX, t.screenY);
+    if (t) finish(t.clientX, t.screenX, t.screenY, e.timeStamp, t.clientY);
   }, { passive: true });
   target.addEventListener('touchcancel', () => { s = null; lastTouch = Date.now(); }, { passive: true });
 
   target.addEventListener('mousedown', e => {
     if (e.button !== 0 || Date.now() - lastTouch < 1000) return;
-    begin(e.clientX, e.screenX, e.screenY);
+    begin(e.clientX, e.screenX, e.screenY, e.timeStamp, e.clientY);
   });
   target.addEventListener('mouseup', e => {
     if (e.button !== 0 || Date.now() - lastTouch < 1000) return;
-    finish(e.clientX, e.screenX, e.screenY);
+    finish(e.clientX, e.screenX, e.screenY, e.timeStamp, e.clientY);
   });
 }

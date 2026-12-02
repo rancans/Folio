@@ -3,16 +3,15 @@ import { $, esc, fmtTime, toast, icon } from '../ui.js';
 import { annotations, settings } from '../db.js';
 import * as E from '../audio-engine.js';
 import { showJump } from '../furthest.js';
+import { tagChips, dictationHint } from '../note-sheet.js';
 import { coverColor } from './mini-player.js';
 
 const { engine } = E;
 const rateText = r => `${(Math.round(r * 100) / 100).toFixed(2).replace(/0$/, '').replace(/\.0$/, '').replace('.', ',')}×`;
 const hms = s => fmtTime(s);
 const short = s => fmtTime(s).replace(/^00:/, '');
-const DEFAULT_TAGS = ['ideja', 'citāts', 'darbam'];
 const SLEEP_OPTIONS = [[0, 'Izslēgts'], [15, '15 min'], [30, '30 min'], [45, '45 min'], [60, '60 min'], ['chapter', 'Līdz nodaļas beigām']];
 const clock = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
-const mic = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>';
 const check = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
 
 export async function mount(el, route) {
@@ -84,7 +83,7 @@ export async function mount(el, route) {
       </div>
       <label class="note-comment"><span>Komentārs</span><textarea id="note-text" rows="4"></textarea></label>
       <div class="note-tag-edit"><span>Birkas</span><div class="chips" id="note-tags"></div></div>
-      <div class="dictation">${mic}Ierunā ar tastatūras mikrofonu, saprot latviski</div>
+      ${dictationHint}
     </div>`;
 
   let notes = await annotations.bySource(src.id);
@@ -214,14 +213,7 @@ export async function mount(el, route) {
   };
 
   // note sheet
-  let note = null; // {abs, origAbs, wasPlaying, tags:Set}
-  const knownTags = async () => [...new Set([...DEFAULT_TAGS, ...((await settings.get('noteTags')) ?? [])])];
-  async function renderTags() {
-    const tags = await knownTags();
-    for (const t of note.tags) if (!tags.includes(t)) tags.push(t);
-    $('#note-tags', el).innerHTML = tags.map(t => `<button type="button" class="chip" data-tag="${esc(t)}" aria-pressed="${note.tags.has(t)}">#${esc(t)}</button>`).join('') +
-      `<button type="button" class="chip" id="tag-add">+ cita</button>`;
-  }
+  let note = null; // {abs, origAbs, wasPlaying, chips}
   function renderNoteTime() {
     $('#note-time', el).textContent = hms(note.abs);
     const ci = E.chapterIndex(note.abs);
@@ -233,15 +225,16 @@ export async function mount(el, route) {
     const wasPlaying = !a.paused;
     E.pause();
     const abs = E.absNow();
-    note = { abs, origAbs: abs, wasPlaying, tags: new Set(), previewing: false };
+    note = { abs, origAbs: abs, wasPlaying, chips: tagChips($('#note-tags', el)), previewing: false };
     $('#note-text', el).value = '';
-    renderNoteTime(); await renderTags();
+    renderNoteTime(); await note.chips.render();
     show('#note-sheet');
     setTimeout(() => $('#note-text', el).focus(), 250);
   }
   function closeNote() {
     if (!note) return;
     const n = note; note = null;
+    n.chips.destroy();
     E.stopPreview();
     if (Math.abs(E.absNow() - n.origAbs) > 0.3) E.seekAbs(n.origAbs); // the preview moved the playhead
     if (n.wasPlaying) setTimeout(() => E.play(), 50);
@@ -255,34 +248,11 @@ export async function mount(el, route) {
     await E.preview(note.abs, 10);
   };
   const offPreview = engine.on('state', () => { if (note?.previewing && a.paused) { note.previewing = false; renderNoteTime(); } });
-  $('#note-tags', el).onclick = async e => {
-    const c = e.target.closest('[data-tag]');
-    if (c) { const t = c.dataset.tag; note.tags.has(t) ? note.tags.delete(t) : note.tags.add(t); c.setAttribute('aria-pressed', String(note.tags.has(t))); return; }
-    if (e.target.closest('#tag-add')) {
-      const add = $('#tag-add', el);
-      const input = document.createElement('input');
-      input.type = 'text'; input.id = 'tag-input'; input.className = 'chip-input'; input.placeholder = 'birka'; input.setAttribute('aria-label', 'Jauna birka');
-      input.autocapitalize = 'off';
-      add.replaceWith(input); input.focus();
-      const commit = async () => {
-        const t = input.value.trim().replace(/^#+/, '').replace(/\s+/g, '-').slice(0, 40);
-        if (t) {
-          note.tags.add(t);
-          const custom = (await settings.get('noteTags')) ?? [];
-          if (!DEFAULT_TAGS.includes(t) && !custom.includes(t)) await settings.set('noteTags', [...custom, t]);
-        }
-        await renderTags();
-      };
-      input.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); commit(); } if (ev.key === 'Escape') renderTags(); };
-      input.onblur = () => { if (note) commit(); };
-    }
-  };
   $('#note-save', el).onclick = async () => {
-    const pending = $('#tag-input', el);
-    if (pending?.value.trim()) { pending.onblur = null; const t = pending.value.trim().replace(/^#+/, '').replace(/\s+/g, '-'); note.tags.add(t); }
+    await note.chips.commitPending();
     const pos = E.fromAbs(note.abs);
     const ci = E.chapterIndex(note.abs);
-    notes.push(await annotations.add({ sourceId: src.id, type: 'note', pos, comment: $('#note-text', el).value.trim(), tags: [...note.tags], chapter: st.chapters[ci]?.title ?? '' }));
+    notes.push(await annotations.add({ sourceId: src.id, type: 'note', pos, comment: $('#note-text', el).value.trim(), tags: [...note.chips.tags], chapter: st.chapters[ci]?.title ?? '' }));
     notes.sort((x, y) => E.toAbs(x.pos) - E.toAbs(y.pos));
     hide();
     toast('Piezīme saglabāta');

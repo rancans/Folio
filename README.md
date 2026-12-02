@@ -1,4 +1,4 @@
-# Folio · fāze 2
+# Folio · fāze 3–4
 
 Personīga lasīšanas un klausīšanās lietotne iPhone tālrunim (PWA, instalē caur Safari → “Pievienot sākuma ekrānam”). Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu, darbojas bezsaistē.
 
@@ -23,7 +23,9 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `js/import.js` – “+”: katrs EPUB → grāmata (nosaukums, autors, vāks no grāmatas); visi kopā izvēlētie audio faili → viena audiogrāmata (kārtoti pēc nosaukuma; nosaukums/autors/vāks no ID3 vai MP4 birkām, citādi no failu nosaukumiem un krāsains vāks).
 - `js/audio-engine.js` – viens `<audio>` visai lietotnei (atskaņošana turpinās, pārejot starp ekrāniem), nodaļas, ātrums, miega taimeris, Media Session, pozīcijas saglabāšana (ik 5 s, pauzē, aizverot/paslēpjot lietotni).
 - `js/furthest.js` – “tālākās vietas” noteikums: vieta kļūst par tālāko tikai pēc ≥ 60 s (iestatījums `furthestThresholdSec`) nepārtrauktas klausīšanās; pārlēcieni, nodaļu maiņa un ātruma maiņa sāk skaitīšanu no jauna, bet tālāko vietu nekustina. Laiks skaitīts audio sekundēs (60 s pie 2× = 30 s pulksteņa laika); pauze skaitīšanu nepārtrauc.
-- `js/screens/` – bibliotēka, lasītājs (0.0.4 lasītājs: Saturs, pāriet uz lapu, nolaižamā josla), atskaņotājs, piezīmes, iestatījumi, mini atskaņotājs.
+- `js/screens/` – bibliotēka, lasītājs (makets Reader: nolaižamā josla ar “Aa”, Saturs ar “Pāriet uz lapu”, statuss apakšā, iezīmējuma poga “Izcelt | Piezīme”), atskaņotājs, piezīmes (makets Notes), iestatījumi, mini atskaņotājs.
+- `js/note-sheet.js` – kopīgās piezīmes lapas daļas: birkas (#ideja #citāts #darbam + “+ cita”), grāmatas piezīmes lapa (citāts, komentārs, birkas, dzēst), darbību lapa.
+- `js/epub-foliate.js` – foliate-js adapteris: tēmas (Gaiša/Sēpija/Tumša), rindstarpa, malas, izcēlumi, lapu pāršķiršana (īsa pāršķiršanas laikā pieskāriens tiek ielikts rindā; lielas nodaļas ielādes laikā – nē, statusā “Ielādē…”).
 - `lab/` – fāzes 0 riska testi (R1–R5) ar savu datu bāzi; nav kešatmiņā (tikai tiešsaistē), saite no iestatījumiem.
 
 Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc sistēmas iestatījuma.
@@ -42,6 +44,15 @@ Dizains: `makets/project` (apstiprināts), gaišais un tumšais režīms pēc si
 - [ ] Aizver lietotni pilnībā, atver vēlreiz: vai viss saglabājies (faili, pozīcijas, piezīmes)?
 - [ ] Lidmašīnas režīmā: vai lietotne atveras, grāmata atveras, audio skan?
 - [ ] Iestatījumi: “Pastāvīga krātuve” – Jā/Nē? Tumšais režīms (sistēmas iestatījums) izskatās labi?
+
+## Fāze 3–4 (lasītājs, piezīmes) – pārbaude iPhone
+
+- [ ] Atver grāmatu: josla augšā (atpakaļ, nosaukums, Saturs, **Aa**, piezīmes ar skaitu) paslēpjas pēc pirmās lapas; atver to, pavelkot no augšas (vai pieskaroties svītriņai). Apakšā: progresa josla, “N. nodaļa · X lpp. līdz beigām” un %.
+- [ ] **Aa**: burtu izmērs, rindstarpa, malas – vai lapa pārkārtojas pareizi un pēc aizvēršanas/atvēršanas paliek (katrai grāmatai savs)? Tēma Gaiša / Sēpija / **Tumša** – vai tumšajā tēmā, šķirot lapas un pārejot uz jaunu nodaļu, nekas nenozibsnī balts? Vai tēma ir vienāda visām grāmatām?
+- [ ] “Slēpt lapu skenējumus” (Aa lapā) skenētai grāmatai.
+- [ ] Iezīmē tekstu: iOS izvēlne paliek augšā, Folio poga “● Izcelt | ✎ Piezīme” – zem iezīmējuma. “Izcelt” uzreiz iekrāso dzeltenu; “Piezīme” atver lapu ar citātu, komentāru (diktēšana ar 🎤), birkām. Pieskaries izcēlumam: atveras tā piezīme (labot / “Dzēst piezīmi”).
+- [ ] Piezīmes (grāmatai un audiogrāmatai): grupas pa nodaļām, “Kārtot” → pēc vietas / pēc laika; velc kartīti pa kreisi vai turi ilgi → Rediģēt / Dzēst; pieskāriens atver vietu grāmatā / atskaņotājā. Eksporta poga redzama, bet neaktīva (“Eksports — nākamajā versijā”).
+- [ ] Lielā grāmatā (piem. ar daudz attēliem) pāršķir uz jaunu nodaļu: vai statusā īsi redzams “Ielādē…”, un pēc tam lapas šķiras bez “norītiem” pieskārieniem?
 
 ## Fāze 2 (audio) – pārbaude iPhone
 

@@ -470,6 +470,40 @@ function chapteredM4b(name, qtOnly) {
   return out;
 }
 
+// Public-domain prose (Jane Austen, Pride and Prejudice, 1813) for reader screenshots and theme tests: three
+// chapters, black text hard-coded in the book's CSS (sepia/dark must still recolour it), no page list.
+const PP = [
+  'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.',
+  'However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered as the rightful property of some one or other of their daughters.',
+  '“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at last?”',
+  'Mr. Bennet replied that he had not.',
+  '“But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”',
+  'Mr. Bennet made no answer.',
+  '“Do not you want to know who has taken it?” cried his wife impatiently.',
+  '“You want to tell me, and I have no objection to hearing it.”',
+  'This was invitation enough.',
+  '“Why, my dear, you must know, Mrs. Long says that Netherfield is taken by a young man of large fortune from the north of England; that he came down on Monday in a chaise and four to see the place, and was so much delighted with it that he agreed with Mr. Morris immediately; that he is to take possession before Michaelmas, and some of his servants are to be in the house by the end of next week.”',
+  '“What is his name?”',
+  '“Bingley.”',
+  '“Is he married or single?”',
+  '“Oh! single, my dear, to be sure! A single man of large fortune; four or five thousand a year. What a fine thing for our girls!”',
+];
+async function proseEpub() {
+  const out = path.join(DIR, 'pride.epub');
+  if (fs.existsSync(out)) return out;
+  const zip = scanEpubBase('Pride and Prejudice', '77777777-1234-4234-8234-123456789abc', '<dc:creator>Jane Austen</dc:creator>',
+    [['css', 'style.css', 'text/css'], ...[1, 2, 3].map(n => [`c${n}`, `ch${n}.xhtml`, 'application/xhtml+xml'])], ['c1', 'c2', 'c3']);
+  zip.file('OEBPS/style.css', 'body { color: #000000; } p { color: #000000; margin: 0 0 .6em; } h2 { font-size: .8em; letter-spacing: .05em; text-transform: uppercase; color: #333; }');
+  zip.file('OEBPS/nav.xhtml', xhtml('Contents', `<nav epub:type="toc"><ol>${[1, 2, 3].map(n => `<li><a href="ch${n}.xhtml">Chapter ${n}</a></li>`).join('')}</ol></nav>`));
+  for (const n of [1, 2, 3]) {
+    const paras = Array.from({ length: 3 }, () => PP).flat();
+    zip.file(`OEBPS/ch${n}.xhtml`, xhtml(`Chapter ${n}`, `<link rel="stylesheet" href="style.css"/><h2>Chapter ${n}</h2>` +
+      paras.map((t, i) => `<p id="c${n}p${i + 1}">${t.replace(/&/g, '&amp;')}</p>`).join('')).replace('lang="lv" xml:lang="lv"', 'lang="en" xml:lang="en"'));
+  }
+  fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', mimeType: 'application/epub+zip' }));
+  return out;
+}
+
 async function make() {
   fs.mkdirSync(DIR, { recursive: true });
   return {
@@ -484,6 +518,7 @@ async function make() {
     paged: await pagedEpub(),
     cover: await coverEpub(),
     many: await manyChaptersEpub(),
+    prose: await proseEpub(),
     b1: taggedMp3('book-01.mp3', 4, 330, 'Pirmā daļa', true),
     b2: taggedMp3('book-02.mp3', 4, 440, 'Otrā daļa', false),
     m4b: taggedM4b('tagged.m4b'),

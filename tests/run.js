@@ -58,7 +58,7 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
-  assert.equal(v1, '0.2.0');
+  assert.equal(v1, '0.3.0');
 });
 
 test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
@@ -82,7 +82,7 @@ test('offline: SW precaches the app; library, a stored book and the player load 
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
   await page.goto(BASE + '#/settings'); await ready(page);
-  assert.equal(await page.textContent('#version'), '0.2.0');
+  assert.equal(await page.textContent('#version'), '0.3.0');
   await context.close();
 });
 
@@ -424,7 +424,7 @@ test('settings: storage, persisted status, version, furthest threshold saved', a
   assert.match(await page.textContent('#usage'), /no/);
   assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
   assert.equal(await page.textContent('#backend'), 'OPFS');
-  assert.equal(await page.textContent('#version'), '0.2.0');
+  assert.equal(await page.textContent('#version'), '0.3.0');
   assert.equal(await page.inputValue('#furthest'), '60');
   await page.fill('#furthest', '120');
   await page.press('#furthest', 'Enter');
@@ -761,9 +761,9 @@ test('player: note sheet — pauses, −10 s, preview last 10 s, tags (+ custom)
   await page.evaluate(() => { window.folioAudio.audio.playbackRate = 1; });
   // tags: select one, add a custom one
   await page.click('[data-tag="ideja"]');
-  await page.click('#tag-add');
-  await page.fill('#tag-input', '#mans tags');
-  await page.press('#tag-input', 'Enter');
+  await page.click('#note-tags .tag-add');
+  await page.fill('#note-tags .tag-input', '#mans tags');
+  await page.press('#note-tags .tag-input', 'Enter');
   await page.waitForSelector('[data-tag="mans-tags"][aria-pressed="true"]');
   await page.fill('#note-text', 'Sistēma 2 nogurst');
   await page.screenshot({ path: path.join(fixtures.DIR, 'player-note.png') });
@@ -841,6 +841,9 @@ test('audio: Media Session (chapter-aware prev/next, −15/+30, whole-book posit
 // ---------------------------------------------------------------- epub
 // the reader bar hides itself after the first page turn; open it with its grabber before using its buttons
 const showBar = async page => { if (await page.getAttribute('body', 'data-chrome') === 'hidden') { await page.click('#grabber'); await page.waitForTimeout(300); } };
+// the "Aa" sheet (size, theme, spacing, margins, page scans)
+const openAa = async page => { await showBar(page); await page.click('#aa-btn'); await page.waitForSelector('#aa-sheet.open'); await page.waitForTimeout(300); };
+const closeAa = async page => { await page.click('#aa-close'); await page.waitForFunction(() => !document.querySelector('#aa-sheet').classList.contains('open')); };
 
 async function epubFrame(page, text) {
   for (let i = 0; i < 100; i++) {
@@ -874,14 +877,14 @@ for (const engine of ['foliate']) {
       const fb = frameElement.getBoundingClientRect();
       return { bottom: b.bottom + fb.top };
     });
-    await page.waitForSelector('#sel-btn', { state: 'visible', timeout: 5000 });
-    const btn = await page.$eval('#sel-btn', el => el.getBoundingClientRect().top);
+    await page.waitForSelector('#sel-pill', { state: 'visible', timeout: 5000 });
+    const btn = await page.$eval('#sel-pill', el => el.getBoundingClientRect().top);
     assert.ok(btn > selRect.bottom, `button (${btn}) must be below selection (${selRect.bottom})`);
-    await page.click('#sel-btn');
-    await page.waitForSelector('#sheet.open');
-    assert.equal(await page.textContent('#sheet blockquote'), 'Nodaļa 1, rindkopa 2.');
-    await page.fill('#sheet-text', `komentārs ${engine}`);
-    await page.click('#sheet-save');
+    await page.click('#sel-note');
+    await page.waitForSelector('#book-note-sheet.open');
+    assert.equal(await page.textContent('#bn-quote'), 'Nodaļa 1, rindkopa 2.');
+    await page.fill('#bn-text', `komentārs ${engine}`);
+    await page.click('#bn-save');
     await page.waitForFunction(() => document.querySelector('#ncount')?.textContent === '1');
     const note = await page.evaluate(async () => (await (await import('./js/db.js')).annotations.bySource(window.folioEpub.bookId))[0]);
     note.cfi = note.pos;
@@ -918,8 +921,8 @@ for (const engine of ['foliate']) {
     const before = await page.evaluate(() => window.folioEpub.location.cfi);
 
     // font size
-    await showBar(page); await page.click('#font-inc');
-    await page.waitForFunction(() => window.folioEpub.font === 110, null, { timeout: 3000 });
+    await openAa(page); await page.click('#font-inc'); await closeAa(page);
+    await page.waitForFunction(() => window.folioEpub.prefs.font === 110, null, { timeout: 3000 });
     await page.waitForTimeout(300);
 
     // reload: position + note restored (font size changed after "before" was recorded, so the page may shift slightly)
@@ -929,7 +932,7 @@ for (const engine of ['foliate']) {
     const after = await page.evaluate(() => window.folioEpub.location.cfi);
     assert.notEqual(after, loc0, 'should not be back at start after reload');
     assert.equal(await page.evaluate(() => window.folioEpub.notes.length), 1);
-    assert.equal(await page.evaluate(() => window.folioEpub.font), 110);
+    assert.equal(await page.evaluate(() => window.folioEpub.prefs.font), 110);
     console.log(`    ${engine} location before/after reload: ${before} | ${after}`);
 
     // jump via the notes screen
@@ -1004,7 +1007,7 @@ for (const engine of ['foliate']) {
       r.setStart(t, 0); r.setEnd(t, 10);
       getSelection().removeAllRanges(); getSelection().addRange(r);
     });
-    await page.waitForSelector('#sel-btn', { state: 'visible' });
+    await page.waitForSelector('#sel-pill', { state: 'visible' });
     await page.touchscreen.tap(vw - 20, y);
     await page.waitForTimeout(700);
     assert.equal(await cfiNow(page), c, 'tap with an active selection must not turn');
@@ -1155,17 +1158,20 @@ for (const engine of ['foliate']) {
 
 test('foliate: "hide page scans" toggle hides only page-like "Picture #N" images', async () => {
   const { context, page } = await openIn('foliate', fx.reflowOcr);
+  await openAa(page);
   assert.ok(await page.isVisible('#hide-scans'));
+  assert.equal(await page.isChecked('#hide-scans'), false);
+  await closeAa(page);
   const frame = () => bookFrames(page).find(f => !f.isDetached());
   const disp = () => frame().evaluate(() => ({ page: getComputedStyle(document.querySelector('.pageimg')).display, wide: getComputedStyle(document.getElementById('wide')).display }));
   assert.deepEqual(await disp(), { page: 'block', wide: 'inline' });
-  await showBar(page); await page.click('#hide-scans');
+  await openAa(page); await page.click('#hide-scans'); await closeAa(page);
   await page.waitForTimeout(300);
   assert.deepEqual(await disp(), { page: 'none', wide: 'inline' });
   await page.reload(); await ready(page); await page.waitForTimeout(800);
   await page.waitForFunction(() => window.folioEpub?.location?.cfi);
   assert.deepEqual(await disp(), { page: 'none', wide: 'inline' }, 'setting persists');
-  await showBar(page); await page.click('#hide-scans');
+  await openAa(page); assert.equal(await page.isChecked('#hide-scans'), true); await page.click('#hide-scans'); await closeAa(page);
   await page.waitForTimeout(300);
   assert.deepEqual(await disp(), { page: 'block', wide: 'inline' });
   await context.close();
@@ -1196,15 +1202,26 @@ test('contents sheet: nested chapter list, current chapter highlighted, tap jump
   await context.close();
 });
 
-test('contents sheet: jump to print page via page-list; status shows "lpp. N no M"', async () => {
+test('contents sheet: jump to print page via page-list; status shows chapter, pages left and %', async () => {
   const { context, page } = await openIn('foliate', fx.paged);
-  assert.match(await page.textContent("#status"), /lpp\. 1(–2)? no 36/); // print pages on this screen
+  assert.match(await page.getAttribute('#status', 'title'), /lpp\. 1(–2)? no 36/); // print pages on this screen
+  // chapter 1 ("Part One" with nested "Second Chapter") runs to print page 24: Third Chapter starts at 25
+  const s0 = await page.textContent('#status');
+  assert.match(s0, /^1\. nodaļa · \d+ lpp\. līdz beigām$/);
+  const pe0 = await page.evaluate(() => window.folioEpub.location.pageEnd);
+  assert.equal(+s0.match(/· (\d+) lpp/)[1], (await page.evaluate(() => window.folioEpub.location.pagesLeft)));
+  assert.match(await page.textContent('#status-pct'), /^\d+%$/);
+  console.log(`    status at start: "${s0}" (page ${pe0})`);
   await openContents(page);
   assert.equal((await page.textContent('#page-of')).trim(), 'no 36');
   await page.fill('#page-input', '27');
   await page.click('#page-go');
   await page.waitForFunction(() => window.folioEpub.pageOnScreen('27'), null, { timeout: 5000 });
-  assert.match(await page.textContent('#status'), /lpp\. 2[67](–2[78])? no 36 · \d+% · Third Chapter/);
+  assert.match(await page.getAttribute('#status', 'title'), /lpp\. 2[67](–2[78])? no 36 · Third Chapter/);
+  const s1 = await page.textContent('#status'), pe1 = await page.evaluate(() => window.folioEpub.location.pageEnd);
+  assert.equal(s1, `2. nodaļa · ${36 - pe1} lpp. līdz beigām`, 'last chapter ends at the last print page');
+  const w = await page.$eval('#rs-fill', e => parseFloat(e.style.width));
+  assert.ok(w > 50 && w <= 100, 'progress bar ' + w);
   const frame = bookFrames(page).at(-1);
   const pos = await frame.evaluate(() => { const el = document.getElementById('pg27-0'); const r = el.getBoundingClientRect(), f = frameElement.getBoundingClientRect(); return { x: r.left + f.left, fl: f.left, rl: r.left, w: parent.innerWidth }; });
   assert.ok(pos.x >= -2 && pos.x < pos.w, 'print page 27 text is on screen');
@@ -1293,11 +1310,11 @@ test('reader bar (iPhone): grabber drawer — top-zone swipe opens, mid-book swi
 
   // the drawer follows the finger while pulling
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: 15 }] });
-  for (let i = 1; i <= 5; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: 15 + i * 12 }] }); await page.waitForTimeout(30); }
+  for (let i = 1; i <= 5; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: 15 + i * 5 }] }); await page.waitForTimeout(30); }
   const mid = await page.locator('#chrome').boundingBox();
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForTimeout(350);
-  assert.ok(mid.y + mid.height > 45 && mid.y < -10, `drawer partly pulled down while dragging: ${JSON.stringify(mid)}`);
+  assert.ok(mid.y + mid.height > 15 && mid.y < -10, `drawer partly pulled down while dragging: ${JSON.stringify(mid)}`);
 
   // swipe down starting in the top zone: opens
   await vdrag(page, cdp, cx, 15, 220);
@@ -1307,7 +1324,7 @@ test('reader bar (iPhone): grabber drawer — top-zone swipe opens, mid-book swi
   await page.screenshot({ path: path.join(fixtures.DIR, 'bar-open.png') });
 
   // swipe up on the open menu: closes
-  await vdrag(page, cdp, 250, 120, 20);
+  await vdrag(page, cdp, 150, 40, -60); // on the (0.3.0, shorter) bar itself
   assert.equal(await barState(page), 'hidden', 'swipe up on the menu closes it');
 
   // tapping the grabber toggles (explicit control)
@@ -1339,15 +1356,326 @@ test('reader bar (iPhone): grabber drawer — top-zone swipe opens, mid-book swi
     const t = el.firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 10);
     getSelection().removeAllRanges(); getSelection().addRange(r);
   });
-  await page.waitForSelector('#sel-btn', { state: 'visible' });
-  await page.click('#sel-btn');
-  await page.waitForSelector('#sheet.open');
+  await page.waitForSelector('#sel-pill', { state: 'visible' });
+  await page.click('#sel-note');
+  await page.waitForSelector('#book-note-sheet.open');
   assert.equal(await barState(page), 'hidden');
-  await page.click('#sheet-cancel');
+  await page.click('#bn-cancel');
   await frame.evaluate(() => getSelection().removeAllRanges());
   await page.waitForTimeout(400);
   await openContents(page);
   assert.ok(await page.isVisible('#toc-list li'), 'Saturs sheet opens');
+  await context.close();
+});
+
+// ---------------------------------------------------------------- 0.3.0: reader redesign (Reader.dc.html)
+const frameEval = (page, fn, arg) => bookFrames(page).find(f => !f.isDetached()).evaluate(fn, arg);
+const bgOf = (page, sel) => page.$eval(sel, el => getComputedStyle(el).backgroundColor);
+
+test('reader: "Aa" sheet — size, theme Gaiša/Sēpija/Tumša, line spacing, margins; per book (theme global)', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'reader-light.png') });
+  // bar per mockup: back chevron, title, Saturs, Aa, notes with count
+  assert.equal(await page.textContent('#title'), 'Pride and Prejudice');
+  for (const s of ['.reader-bar .back', '#toc-btn', '#aa-btn', '#notes-link']) assert.ok(await page.isVisible(s), s);
+  assert.equal(await bgOf(page, '#viewer'), 'rgb(255, 255, 255)');
+  await openAa(page);
+  assert.equal(await page.textContent('#font-val'), '100%');
+  const pressed = sel => page.$$eval(sel, bs => bs.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent.replace('Aa', '')));
+  assert.deepEqual(await pressed('#theme-row button'), ['Gaiša']);
+  assert.deepEqual(await pressed('#lh-row button'), ['Vidēja']);
+  assert.deepEqual(await pressed('#margin-row button'), ['Vidējas']);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'reader-aa.png') });
+  // sepia: page, reader box and bar follow; the book's hard-coded black text is recoloured
+  await page.click('[data-theme="sepia"]');
+  await page.waitForTimeout(300);
+  assert.equal(await bgOf(page, '#viewer'), 'rgb(251, 246, 236)');
+  assert.deepEqual(await frameEval(page, () => ({ bg: getComputedStyle(document.documentElement).backgroundColor, p: getComputedStyle(document.querySelector('p')).color })),
+    { bg: 'rgb(251, 246, 236)', p: 'rgb(43, 33, 24)' });
+  // line spacing, margins, size
+  await page.click('[data-lh="2"]'); await page.waitForTimeout(300);
+  const lh = await frameEval(page, () => { const s = getComputedStyle(document.querySelector('p')); return parseFloat(s.lineHeight) / parseFloat(s.fontSize); });
+  assert.ok(Math.abs(lh - 1.7) < 0.02, 'line height ' + lh);
+  await page.click('[data-margin="2"]'); await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.folioEpub.engine.view.renderer.getAttribute('gap')), '11%');
+  await page.click('#font-inc'); await page.waitForTimeout(200);
+  assert.equal(await page.textContent('#font-val'), '110%');
+  await closeAa(page);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'reader-sepia.png') });
+  // persisted for this book
+  await page.reload(); await ready(page); await page.waitForFunction(() => window.folioEpub?.location?.cfi); await page.waitForTimeout(400);
+  assert.deepEqual(await page.evaluate(() => window.folioEpub.prefs), { font: 110, lh: 2, margin: 2, hideScans: false });
+  assert.equal(await page.getAttribute('.screen-book', 'data-theme'), 'sepia');
+  assert.equal(await page.evaluate(() => window.folioEpub.engine.view.renderer.getAttribute('gap')), '11%');
+  // another book: theme is global, spacing/margins are its own (size defaults to the last one used)
+  await page.goto(BASE + '#/library'); await ready(page);
+  await addFiles(page, [fx.epub], 2);
+  await page.click('.tile[aria-label^="Testa grāmata"]'); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi);
+  assert.equal(await page.getAttribute('.screen-book', 'data-theme'), 'sepia');
+  assert.deepEqual(await page.evaluate(() => window.folioEpub.prefs), { font: 110, lh: 1, margin: 1, hideScans: false });
+  // dark: a true dark page
+  await openAa(page); await page.click('[data-theme="dark"]'); await closeAa(page);
+  await page.waitForTimeout(300);
+  assert.equal(await bgOf(page, '#viewer'), 'rgb(0, 0, 0)');
+  assert.deepEqual(await frameEval(page, () => ({ bg: getComputedStyle(document.documentElement).backgroundColor, p: getComputedStyle(document.querySelector('p')).color, cs: getComputedStyle(document.documentElement).colorScheme })),
+    { bg: 'rgb(0, 0, 0)', p: 'rgb(220, 220, 224)', cs: 'dark' });
+  assert.equal(await bgOf(page, '.reader-status'), 'rgb(0, 0, 0)');
+  await page.goto(BASE + '#/library'); await ready(page);
+  await page.click('.tile[aria-label^="Pride"]'); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi); await page.waitForTimeout(600);
+  assert.equal(await page.getAttribute('.screen-book', 'data-theme'), 'dark');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'reader-dark.png') });
+  await context.close();
+});
+
+// screenshots decoded in a helper page (no PNG decoder in Node): luminance at the given points
+async function pixelLuma(helper, png, points) {
+  return helper.evaluate(async ({ b64, points }) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    return points.map(([x, y]) => { const d = g.getImageData(x, y, 1, 1).data; return Math.round(0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]); });
+  }, { b64: png.toString('base64'), points });
+}
+
+test('reader: dark theme — no white flash while turning pages, also into a new chapter (sampled screenshots)', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  await openAa(page); await page.click('[data-theme="dark"]'); await closeAa(page);
+  await page.evaluate(() => window.folioEpub.setChrome(false));
+  await page.waitForTimeout(400);
+  const helper = await context.newPage();
+  const vw = IPHONE.viewport.width, vh = IPHONE.viewport.height, dpr = IPHONE.deviceScaleFactor;
+  // page margins (no text): the left/right edge strips and the gap under the top edge, plus the status strip
+  const pts = [];
+  for (let y = 90; y < vh - 80; y += 60) pts.push([3, y], [vw - 3, y]);
+  pts.push([vw / 2, vh - 6], [8, 20]);
+  const scaled = pts.map(([x, y]) => [Math.round(x * dpr), Math.round(y * dpr)]);
+  let shots = 0, max = 0, sections = new Set();
+  for (let i = 0; i < 26; i++) {
+    const turn = page.evaluate(() => window.folioEpub.engine.next());
+    for (let k = 0; k < 2; k++) {
+      const l = await pixelLuma(helper, await page.screenshot(), scaled);
+      shots++; max = Math.max(max, ...l);
+    }
+    await turn;
+    sections.add(await page.evaluate(() => window.folioEpub.location.chapter));
+  }
+  console.log(`    ${shots} screenshots while turning ${[...sections].join(' → ')}; brightest margin pixel ${max}`);
+  assert.ok(sections.size >= 2, 'crossed into another chapter ' + [...sections]);
+  assert.ok(max < 40, `margins stay dark while turning (max luma ${max})`);
+  await context.close();
+});
+
+test('reader: selection pill below the text — Izcelt saves a highlight, Piezīme opens the note sheet; tap on a highlight edits/deletes it', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  await noToast(page);
+  await page.evaluate(() => window.folioEpub.setChrome(false)); // the drawer's grabber zone must not catch the taps below
+  await page.waitForTimeout(300);
+  const select = id => frameEval(page, id => {
+    const p = document.getElementById(id), r = document.createRange();
+    r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, Math.min(60, p.firstChild.length));
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    const b = r.getBoundingClientRect(), fb = frameElement.getBoundingClientRect();
+    return { bottom: b.bottom + fb.top, x: b.left + fb.left + 20, y: b.top + fb.top + b.height / 4, text: r.toString() };
+  }, id);
+  const notes = () => page.evaluate(async () => (await (await import('./js/db.js')).annotations.bySource(window.folioEpub.bookId)));
+  // 1) Izcelt
+  const s1 = await select('c1p1');
+  await page.waitForSelector('#sel-pill', { state: 'visible' });
+  const pill = await page.$eval('#sel-pill', el => el.getBoundingClientRect());
+  assert.ok(pill.top > s1.bottom, `pill (${pill.top}) below the selection (${s1.bottom})`);
+  assert.deepEqual(await page.$$eval('#sel-pill button', b => b.map(x => x.textContent.trim())), ['Izcelt', 'Piezīme']);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'reader-selection.png') });
+  await page.click('#sel-hl');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  let list = await notes();
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].type, list[0].comment, list[0].quote, list[0].chapter], ['highlight', '', s1.text, 'Chapter 1']);
+  assert.ok(await page.isHidden('#sel-pill'));
+  // 2) Piezīme: quote, comment, tags (+ custom)
+  const s3 = await select('c1p3');
+  await page.waitForSelector('#sel-pill', { state: 'visible' });
+  await page.click('#sel-note');
+  await page.waitForSelector('#book-note-sheet.open'); await page.waitForTimeout(250);
+  assert.equal(await page.textContent('#bn-quote'), s3.text);
+  assert.deepEqual(await page.$$eval('#bn-tags .chip', c => c.map(x => x.textContent)), ['#ideja', '#citāts', '#darbam', '+ cita']);
+  await page.fill('#bn-text', 'Slavenais sākums');
+  await page.click('#bn-tags [data-tag="citāts"]');
+  await page.click('#bn-tags .tag-add'); await page.fill('#bn-tags .tag-input', 'austen'); await page.press('#bn-tags .tag-input', 'Enter');
+  await page.waitForSelector('#bn-tags [data-tag="austen"][aria-pressed="true"]');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'reader-note-sheet.png') });
+  await page.click('#bn-save');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '2');
+  list = await notes();
+  const n2 = list.find(n => n.quote === s3.text);
+  assert.deepEqual([n2.type, n2.comment, n2.tags], ['note', 'Slavenais sākums', ['citāts', 'austen']]);
+  // 3) tap on the first highlight opens its note; edit
+  await page.waitForTimeout(500);
+  const pc0 = await page.evaluate(() => window.folioEpub.location.cfi);
+  await page.touchscreen.tap(s1.x, s1.y);
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#book-note-sheet h3'), 'Piezīme');
+  assert.equal(await page.textContent('#bn-quote'), s1.text);
+  assert.ok(await page.isVisible('#bn-delete'));
+  await page.fill('#bn-text', 'labots');
+  await page.click('#bn-tags [data-tag="ideja"]');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => !document.querySelector('#book-note-sheet.open'));
+  list = await notes();
+  const n1 = list.find(n => n.quote === s1.text);
+  assert.deepEqual([n1.type, n1.comment, n1.tags], ['note', 'labots', ['ideja']]);
+  assert.equal(await page.evaluate(() => window.folioEpub.location.cfi), pc0, 'tapping a highlight does not turn the page');
+  // 4) tap again → delete (soft)
+  await page.waitForTimeout(300);
+  await page.touchscreen.tap(s1.x, s1.y);
+  await page.waitForSelector('#book-note-sheet.open');
+  await page.click('#bn-delete');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  const all = await page.evaluate(async () => (await (await import('./js/db.js')).annotations.bySource(window.folioEpub.bookId, { deleted: true })));
+  assert.equal(all.find(n => n.id === n1.id).deleted, true, 'soft delete');
+  // the highlight is gone: tapping there no longer opens a note
+  await page.waitForTimeout(400);
+  await page.touchscreen.tap(s1.x, s1.y);
+  await page.waitForTimeout(700);
+  assert.equal(await page.$('#book-note-sheet.open'), null);
+  await context.close();
+});
+
+/** CFI of a paragraph's first characters, computed by foliate (section index i, element id) */
+const cfiOf = (page, i, id, len = 40) => page.evaluate(async ({ i, id, len }) => {
+  const v = window.folioEpub.engine.view; const doc = await v.book.sections[i].createDocument();
+  const t = doc.getElementById(id).firstChild, r = doc.createRange(); r.setStart(t, 0); r.setEnd(t, len);
+  return { cfi: v.getCFI(i, r), quote: r.toString() };
+}, { i, id, len });
+const touchHold = async (cdp, x, y, ms) => {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await new Promise(r => setTimeout(r, ms));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+};
+const cardIds = page => page.$$eval('.note-card', cs => cs.map(c => c.dataset.id));
+const centerOf = (page, sel) => page.$eval(sel, el => { el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, l: r.left, w: r.width }; });
+
+test('notes screen (ebook): by chapter with quotes, sort place/time, swipe left → Rediģēt, long press → Dzēst, tap jumps', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  const id = await page.evaluate(() => window.folioEpub.bookId);
+  const A = await cfiOf(page, 2, 'c3p2'), B = await cfiOf(page, 0, 'c1p5'), C = await cfiOf(page, 0, 'c1p1');
+  await page.evaluate(async ({ id, A, B, C }) => {
+    const { annotations } = await import('./js/db.js');
+    await annotations.add({ id: 'nA', sourceId: id, type: 'note', pos: A.cfi, quote: A.quote, comment: 'Trešās nodaļas doma', tags: ['darbam'], chapter: 'Chapter 3', createdAt: '2026-11-01T10:00:00.000Z' });
+    await annotations.add({ id: 'nB', sourceId: id, type: 'note', pos: B.cfi, quote: B.quote, comment: 'Pirmā nodaļa, vēlāk', tags: [], chapter: 'Chapter 1', page: '12', createdAt: '2026-11-02T10:00:00.000Z' });
+    await annotations.add({ id: 'nC', sourceId: id, type: 'highlight', pos: C.cfi, quote: C.quote, comment: '', tags: [], chapter: 'Chapter 1', createdAt: '2026-11-03T10:00:00.000Z' });
+  }, { id, A, B, C });
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  assert.equal(await page.textContent('.page-head h1'), 'Piezīmes · 3');
+  assert.deepEqual(await page.$$eval('.notes-list .section-title', t => t.map(x => x.textContent)), ['Chapter 1', 'Chapter 3']);
+  assert.deepEqual(await cardIds(page), ['nC', 'nB', 'nA'], 'by place');
+  assert.equal(await page.textContent('[data-id="nB"] .note-loc'), 'lpp. 12');
+  assert.equal(await page.textContent('[data-id="nC"] .note-loc'), '', 'chapter is already the group title');
+  assert.equal(await page.textContent('[data-id="nA"] blockquote.note-quote'), A.quote);
+  assert.match(await page.textContent('[data-id="nA"] .note-tags'), /#darbam/);
+  // export: visible but disabled until phase 5
+  assert.ok(await page.isDisabled('#export-btn'));
+  await noToast(page);
+  assert.equal(await page.textContent('.export-note'), 'Eksports — nākamajā versijā');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'notes-ebook.png') });
+  // sort by time (newest first), remembered
+  await page.click('#sort-btn'); await page.waitForSelector('#action-sheet.open');
+  await page.click('#action-sheet button:has-text("Pēc laika")');
+  await page.waitForFunction(() => document.querySelector('#sort-btn')?.dataset.sort === 'time');
+  assert.deepEqual(await cardIds(page), ['nC', 'nB', 'nA'], 'newest first (C, B, A)');
+  await page.evaluate(async id => { const { annotations } = await import('./js/db.js'); await annotations.update('nA', { createdAt: '2026-11-04T10:00:00.000Z' }); }, id);
+  await page.reload(); await ready(page);
+  assert.equal(await page.getAttribute('#sort-btn', 'data-sort'), 'time');
+  assert.deepEqual(await cardIds(page), ['nA', 'nC', 'nB'], 'newest first');
+  assert.equal(await page.$('.notes-list .section-title'), null);
+  assert.equal(await page.textContent('[data-id="nC"] .note-loc'), 'Chapter 1', 'flat list: the chapter is on the card');
+  await page.click('#sort-btn'); await page.waitForSelector('#action-sheet.open');
+  await page.click('#action-sheet button:has-text("Pēc vietas")');
+  await page.waitForFunction(() => document.querySelector('#sort-btn')?.dataset.sort === 'place');
+  // swipe left → Rediģēt
+  const cdp = await context.newCDPSession(page);
+  const b = await centerOf(page, '[data-id="nB"]');
+  await swipe(page, cdp, b.l + b.w - 20, b.l + 20, b.y);
+  await page.waitForSelector('#action-sheet.open');
+  assert.deepEqual(await page.$$eval('#action-sheet button', bs => bs.map(x => x.textContent)), ['Rediģēt', 'Dzēst', 'Atcelt']);
+  assert.match(page.url(), /#\/notes\//, 'a swipe does not open the note');
+  await page.click('#action-sheet button:has-text("Rediģēt")');
+  await page.waitForSelector('#book-note-sheet.open'); await page.waitForTimeout(250);
+  assert.equal(await page.textContent('#bn-quote'), B.quote);
+  assert.equal(await page.inputValue('#bn-text'), 'Pirmā nodaļa, vēlāk');
+  await page.fill('#bn-text', 'Pārrakstīts');
+  await page.click('#bn-tags [data-tag="ideja"]');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => document.querySelector('[data-id="nB"] .note-text')?.textContent === 'Pārrakstīts');
+  assert.match(await page.textContent('[data-id="nB"] .note-tags'), /#ideja/);
+  await page.waitForFunction(() => !document.querySelector('#book-note-sheet')); // slid away
+  // long press → Dzēst (soft delete)
+  const a = await centerOf(page, '[data-id="nA"]');
+  await touchHold(cdp, a.x, a.y, 750);
+  await page.waitForSelector('#action-sheet.open');
+  await page.click('#action-sheet button:has-text("Dzēst")');
+  await page.waitForFunction(() => !document.querySelector('[data-id="nA"]'));
+  assert.equal(await page.textContent('.page-head h1'), 'Piezīmes · 2');
+  assert.equal(await page.evaluate(async () => (await (await import('./js/db.js')).annotations.get('nA')).deleted), true);
+  assert.match(page.url(), /#\/notes\//, 'a long press does not open the note');
+  // tap → reader at that place
+  await page.click('[data-id="nB"]'); await ready(page);
+  await page.waitForFunction(() => window.folioEpub?.location?.cfi);
+  const vis = await frameEval(page, () => { const el = document.getElementById('c1p5'); const x = el.getBoundingClientRect().left + frameElement.getBoundingClientRect().left; return x >= -5 && x < parent.innerWidth; });
+  assert.ok(vis, 'the noted paragraph is on screen');
+  await context.close();
+});
+
+test('notes screen (audio): times, groups by m4b chapter, sort, edit and delete, tap plays from there', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.chBoth], 1);
+  const id = await page.getAttribute('.tile', 'data-id');
+  await page.evaluate(async id => {
+    const { annotations } = await import('./js/db.js');
+    await annotations.add({ id: 'a9', sourceId: id, type: 'note', pos: { file: 0, t: 9 }, comment: 'Beigās', tags: ['ideja'], createdAt: '2026-11-01T10:00:00.000Z' });
+    await annotations.add({ id: 'a1', sourceId: id, type: 'note', pos: { file: 0, t: 1 }, comment: 'Sākumā', tags: [], createdAt: '2026-11-02T10:00:00.000Z' });
+    await annotations.add({ id: 'a5', sourceId: id, type: 'note', pos: { file: 0, t: 5.5 }, comment: 'Vidū', tags: [], createdAt: '2026-11-03T10:00:00.000Z' });
+  }, id);
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  assert.equal(await page.textContent('.back-link'), 'Atskaņotājs');
+  assert.deepEqual(await page.$$eval('.notes-list .section-title', t => t.map(x => x.textContent)), ['1. nodaļa · Ievads', '2. nodaļa · Otrā nodaļa', '3. nodaļa · Beigas']);
+  assert.deepEqual(await cardIds(page), ['a1', 'a5', 'a9']);
+  assert.deepEqual(await page.$$eval('.note-time', t => t.map(x => x.textContent)), ['00:00:01', '00:00:05', '00:00:09']);
+  assert.equal(await page.$('.note-card blockquote'), null, 'no quote for audio');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'notes-audio.png') });
+  await page.click('#sort-btn'); await page.waitForSelector('#action-sheet.open');
+  await page.click('#action-sheet button:has-text("Pēc laika")');
+  await page.waitForFunction(() => document.querySelector('#sort-btn')?.dataset.sort === 'time');
+  assert.deepEqual(await cardIds(page), ['a5', 'a1', 'a9']);
+  // edit via long press
+  const cdp = await context.newCDPSession(page);
+  const c = await centerOf(page, '[data-id="a1"]');
+  await touchHold(cdp, c.x, c.y, 750);
+  await page.waitForSelector('#action-sheet.open');
+  await page.click('#action-sheet button:has-text("Rediģēt")');
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#bn-where'), '00:00:01');
+  assert.equal(await page.$('#bn-quote'), null);
+  await page.fill('#bn-text', 'Sākumā (labots)');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => document.querySelector('[data-id="a1"] .note-text')?.textContent === 'Sākumā (labots)');
+  await page.waitForFunction(() => !document.querySelector('#book-note-sheet')); // slid away
+  // delete via swipe
+  const d = await centerOf(page, '[data-id="a9"]');
+  await swipe(page, cdp, d.l + d.w - 20, d.l + 20, d.y);
+  await page.waitForSelector('#action-sheet.open');
+  await page.click('#action-sheet button:has-text("Dzēst")');
+  await page.waitForFunction(() => !document.querySelector('[data-id="a9"]'));
+  // tap → player at 5.5 s
+  await page.click('[data-id="a5"]'); await ready(page);
+  await page.waitForFunction(() => window.folioAudio.state.source && Math.abs(window.folioAudio.audio.currentTime - 5.5) < 0.3, null, { timeout: 5000 });
+  await page.evaluate(() => window.folioAudio.pause?.() ?? window.folioAudio.audio.pause());
   await context.close();
 });
 
@@ -1420,22 +1748,75 @@ test('scrolling: reader contents (40 chapters), player chapters/speed/sleep/note
   await context.close();
 });
 
+test('scrolling (0.3.0): "Aa" sheet, book note sheet + long quote, notes list clears the export bar', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  await page.setViewportSize({ width: 393, height: 300 });
+  const sheetScroll = sel => page.$eval(sel, el => {
+    const oy = getComputedStyle(el).overflowY, before = el.scrollTop;
+    el.scrollTop = 120;
+    const r = { oy, ch: el.clientHeight, sh: el.scrollHeight, moved: el.scrollTop - before, vh: innerHeight };
+    el.scrollTop = before;
+    return r;
+  });
+  const assertSheet = (r, what) => {
+    assert.ok(['auto', 'scroll'].includes(r.oy) && r.sh > r.ch && r.moved > 0, `${what} scrolls ${JSON.stringify(r)}`);
+    assert.ok(r.ch <= r.vh * 0.9 + 1, `${what} fits in 90% of the screen ${JSON.stringify(r)}`);
+  };
+  await openAa(page);
+  assertSheet(await sheetScroll('#aa-sheet'), 'Aa sheet');
+  await closeAa(page);
+  const long = Array.from({ length: 30 }, (_, i) => `Garš citāts, teikums ${i + 1}.`).join(' ');
+  await page.evaluate(q => import('./js/note-sheet.js').then(m => { m.noteSheet({ quote: q }); }), long);
+  await page.waitForSelector('#book-note-sheet.open'); await page.waitForTimeout(300);
+  assertSheet(await sheetScroll('#book-note-sheet'), 'note sheet');
+  const q = await sheetScroll('#bn-quote');
+  assert.ok(q.oy === 'auto' && q.sh > q.ch && q.moved > 0, 'long quote scrolls inside the sheet ' + JSON.stringify(q));
+  await page.click('#bn-cancel');
+  // notes list with many notes: the page scrolls and the last card ends above the export bar
+  await page.setViewportSize(IPHONE.viewport);
+  const id = await page.evaluate(() => window.folioEpub.bookId);
+  await page.evaluate(async id => {
+    const { annotations } = await import('./js/db.js');
+    for (let i = 0; i < 25; i++) await annotations.add({ sourceId: id, type: 'note', pos: `epubcfi(/6/2!/4/${2 * i + 2})`, quote: `Citāts ${i + 1}`, comment: `Piezīme ${i + 1}`, chapter: 'Chapter 1' });
+  }, id);
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  const r = await page.evaluate(() => {
+    const se = document.scrollingElement; se.scrollTop = se.scrollHeight;
+    const last = [...document.querySelectorAll('.note-card')].at(-1).getBoundingClientRect(), bar = document.querySelector('.export-bar').getBoundingClientRect();
+    return { moved: se.scrollTop, lastBottom: last.bottom, barTop: bar.top };
+  });
+  assert.ok(r.moved > 0 && r.lastBottom <= r.barTop, 'notes list scrolls clear of the export bar ' + JSON.stringify(r));
+  await context.close();
+});
+
 test('real book (local only): foliate opens it, pages 20 times without stalls, jumps to print page 100', async () => {
   if (!fs.existsSync(REAL_BOOK)) { console.log('    SKIPPED: ' + REAL_BOOK + ' not present'); return 'skip'; }
   const t0 = Date.now();
   const { context, page, csp } = await openIn('foliate', REAL_BOOK);
   console.log(`    open ${Date.now() - t0} ms (engine open ${await page.evaluate(() => window.folioEpub.openMs)} ms)`);
   const cdp = await context.newCDPSession(page);
+  if (process.env.FOLIO_CPU_THROTTLE) await cdp.send('Emulation.setCPUThrottlingRate', { rate: +process.env.FOLIO_CPU_THROTTLE });
+  // diagnostics: every renderer.next() call, when it settles, and each relocate
+  await page.evaluate(() => {
+    const log = window.__turnLog = [], t0 = performance.now(), T = () => Math.round(performance.now() - t0);
+    const r = window.folioEpub.engine.view.renderer, next = r.next.bind(r);
+    r.next = (...a) => { const id = log.length; log.push(`${T()} next#${id} p${r.page}`); const p = next(...a); Promise.resolve(p).then(() => log.push(`${T()} done#${id} p${r.page}`)); return p; };
+    r.addEventListener('relocate', e => log.push(`${T()} reloc ${e.detail.reason} p${r.page}`));
+  });
   const vw = IPHONE.viewport.width;
   let c = await cfiNow(page);
   const times = [];
-  // Observed in emulation: turns made within ~1 s after entering this 600 KB / 253-image chapter can be lost
-  // (cause not pinned down; programmatic next() is fine). So we enter the chapter, let it settle, then page.
-  // A turn that is ignored is retried once after 1 s and counted; one that fails twice fails the test.
+  // 0.3.0 diagnosis of the old flake: entering this 600 KB / 253-image chapter relocates to the previous
+  // section's trailing page at once, but foliate keeps navigation locked until the chapter has loaded (seconds
+  // under load); turns made meanwhile were dropped, and the image check below looked at the OLD section. So we
+  // wait for the engine to be idle. A turn that is ignored is retried once after 1 s and counted.
   let ignored = 0;
   await page.touchscreen.tap(vw - 15, 450);
   c = await expectTurn(page, c, 'enter chapter');
   const t1 = Date.now();
+  // the turn relocates to the old section's trailing page first; the big chapter is still loading after that
+  await page.waitForFunction(() => !window.folioEpub.engine.busy, null, { timeout: 60000 });
+  console.log(`    chapter loaded ${Date.now() - t1} ms after the first relocate`);
   await page.waitForFunction(() => window.folioEpub.engine.view.renderer.getContents().every(({ doc }) => [...doc.images].every(i => i.complete)), null, { timeout: 30000 });
   console.log(`    chapter images loaded ${Date.now() - t1} ms after entering`);
   await page.waitForTimeout(500);
@@ -1447,7 +1828,7 @@ test('real book (local only): foliate opens it, pages 20 times without stalls, j
     try { c = await expectTurn(page, c, `turn ${i + 1}`); }
     catch { ignored++; await page.waitForTimeout(1000); await act();
       try { c = await expectTurn(page, c, `turn ${i + 1} (retry)`); }
-      catch (e) { console.log('DIAG', JSON.stringify(await page.evaluate(([x]) => { const el = document.elementFromPoint(x, 450); const r = window.folioEpub.engine.view.renderer; return { chrome: document.body.dataset.chrome, el: el?.tagName + '#' + el?.id + '.' + el?.className, loc: window.folioEpub.location, page: r.page, pages: r.pages, start: r.start, size: r.size, viewSize: r.viewSize }; }, [vw - 15]))); throw e; } }
+      catch (e) { console.log('DIAG', JSON.stringify(await page.evaluate(([x]) => { const el = document.elementFromPoint(x, 450); const r = window.folioEpub.engine.view.renderer; return { chrome: document.body.dataset.chrome, el: el?.tagName + '#' + el?.id + '.' + el?.className, page: r.page, pages: r.pages, start: r.start, size: r.size, log: window.__turnLog.slice(-12) }; }, [vw - 15]))); throw e; } }
     times.push(Date.now() - st - 400);
   }
   times.sort((a, b) => a - b);
@@ -1457,16 +1838,16 @@ test('real book (local only): foliate opens it, pages 20 times without stalls, j
   await page.fill('#page-input', '100');
   await page.click('#page-go');
   await page.waitForFunction(() => window.folioEpub.pageOnScreen('100'), null, { timeout: 10000 });
-  const st = await page.textContent('#status');
-  console.log('    after jump: ' + st);
+  const st = await page.getAttribute('#status', 'title');
+  console.log('    after jump: ' + st + ' | ' + await page.textContent('#status'));
   assert.match(st, /lpp\. (\d+–)?100(–\d+)? no \d+/);
   await page.screenshot({ path: path.join(fixtures.DIR, 'real-page-100.png') });
-  await showBar(page); await page.click('#hide-scans');
+  await openAa(page); await page.click('#hide-scans'); await closeAa(page);
   await page.waitForTimeout(1500);
   const hidden = await bookFrames(page).at(-1).evaluate(() => [document.querySelectorAll('img[data-folio-scan]').length, document.images.length]);
   console.log(`    hide scans: ${hidden[0]} of ${hidden[1]} images hidden`);
   assert.ok(hidden[0] > 100 && hidden[0] < hidden[1]);
-  await showBar(page); await page.click('#hide-scans');
+  await openAa(page); await page.click('#hide-scans'); await closeAa(page);
   assert.deepEqual(csp, []);
   await context.close();
 });

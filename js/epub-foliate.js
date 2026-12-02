@@ -4,19 +4,37 @@ import { Overlayer } from '../vendor/foliate-js/overlayer.js';
 import { TOCProgress } from '../vendor/foliate-js/progress.js';
 import { attachGestures } from './gestures.js';
 
-// Based on getCSS() in foliate-js reader.js (the upstream example), plus font size and text-size-adjust.
-const css = pct => `
+// Reader themes: page background, text and link colours. 'light' keeps the book's own colours.
+export const THEMES = {
+  light: { bg: '#FFFFFF', text: '#1C1C1E', link: '#0066D6', scheme: 'light' },
+  sepia: { bg: '#FBF6EC', text: '#2B2118', link: '#8A5300', scheme: 'light' },
+  dark:  { bg: '#000000', text: '#DCDCE0', link: '#64A8FF', scheme: 'dark' },
+};
+export const LINE_HEIGHTS = [1.25, 1.4, 1.7];   // "Aa" sheet steps (middle = the 0.1.0 default)
+export const MARGINS = ['4%', '7%', '11%'];      // foliate `gap` (side margins); middle = upstream default
+
+// Based on getCSS() in foliate-js reader.js (the upstream example), plus font size, line height, theme and
+// text-size-adjust. Sepia/dark force the text colour (books often hard-code black) and drop backgrounds
+// of text blocks; images keep theirs.
+const css = ({ font = 100, lh = 1.4, theme = 'light' } = {}) => {
+  const t = THEMES[theme] ?? THEMES.light;
+  const force = theme !== 'light';
+  return `
   @namespace epub "http://www.idpf.org/2007/ops";
   html {
-    /* light book theme in both app themes; the reader box behind it is white too (no flashing) */
-    color-scheme: light;
+    color-scheme: ${t.scheme};
+    background: ${t.bg} !important;
+    ${force ? `color: ${t.text} !important;` : ''}
     /* iOS text autosizing must not inflate text in the (very wide) paginated iframe */
     -webkit-text-size-adjust: none !important;
     text-size-adjust: none !important;
   }
-  body { font-size: ${pct}% !important; }
+  body { font-size: ${font}% !important; background: transparent !important; ${force ? `color: ${t.text} !important;` : ''} }
+  ${force ? `
+  body *:not(img):not(svg):not(video):not(image) { color: inherit !important; background-color: transparent !important; border-color: color-mix(in srgb, ${t.text} 30%, transparent) !important; }
+  a:link, a:visited, a:link *, a:visited * { color: ${t.link} !important; }` : ''}
   p, li, blockquote, dd {
-    line-height: 1.4;
+    line-height: ${lh} !important;
     text-align: start;
     -webkit-hyphens: auto;
     hyphens: auto;
@@ -33,6 +51,7 @@ const css = pct => `
   pre { white-space: pre-wrap !important; }
   aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
 `;
+};
 
 // Internet Archive abbyy2epub books contain a full-page scan (<img alt="Picture #N">) followed by the OCR text
 // of the same page. Optional: hide images that look like such page scans.
@@ -51,6 +70,7 @@ function applyHideScans(doc, on) {
 }
 
 const label = x => !x ? '' : typeof x === 'string' ? x : Object.values(x)[0] ?? '';
+const flatHrefs = it => [it.href, ...(it.subitems ?? []).flatMap(flatHrefs)].filter(Boolean);
 
 export async function open(container, file, opts) {
   const view = document.createElement('foliate-view');
@@ -62,12 +82,17 @@ export async function open(container, file, opts) {
   // upstream defaults for margin (48px), gap (7%), max-inline-size (720px), max-column-count (2; 1 in portrait)
   // fixed-layout books get foliate-fxl, which has neither flow nor setStyles
   if (!view.isFixedLayout) r.setAttribute('flow', 'paginated');
-  r.setStyles?.(css(opts.font || 100));
+  let look = { font: opts.font || 100, lh: opts.lineHeight ?? LINE_HEIGHTS[1], theme: opts.theme || 'light' };
+  const applyTheme = () => { const t = THEMES[look.theme] ?? THEMES.light; view.style.background = t.bg; view.style.colorScheme = t.scheme; };
+  applyTheme();
+  if (opts.margin) r.setAttribute('gap', opts.margin);
+  r.setStyles?.(css(look));
 
   const highlights = new Set(opts.highlights?.() ?? []);
   const indexOf = cfi => { try { return view.resolveCFI(cfi).index; } catch { return -1; } };
 
-  view.addEventListener('draw-annotation', e => e.detail.draw(Overlayer.highlight, { color: '#FFD60A' }));
+  // yellow marker; in the dark theme a darker yellow at higher opacity reads better on black
+  view.addEventListener('draw-annotation', e => e.detail.draw(Overlayer.highlight, { color: look.theme === 'dark' ? '#B38F00' : '#FFCC00' }));
   view.addEventListener('create-overlay', e => {
     for (const cfi of highlights) if (indexOf(cfi) === e.detail.index) view.addAnnotation({ value: cfi });
   });
@@ -98,10 +123,36 @@ export async function open(container, file, opts) {
       return last ?? firstOnScreen ?? obj.prev ?? pageItem;
     } catch { return pageItem; }
   };
+  // "N. nodaļa · X lpp. līdz beigām": N = top-level TOC entry; X from print page numbers when the book has a
+  // page list (first page of the next chapter − 1), else screens left in the current section.
+  const sectionOf = href => { try { const [id] = book.splitTOCHref(href); const i = book.sections.findIndex(s => s.id === id); return i; } catch { return -1; } };
+  const isNum = l => /^\d+$/.test(String(l ?? '').trim());
+  const top = (book.toc ?? []).map((it, i) => ({ i, href: it.href, section: sectionOf(it.href), hrefs: new Set(flatHrefs(it)) }));
+  const numPages = (book.pageList ?? []).filter(p => isNum(p.label)).map(p => ({ n: +p.label, section: sectionOf(p.href) }));
+  function chapterOf(tocItem, sectionIndex) {
+    if (tocItem) { const t = top.find(t => t.hrefs.has(tocItem.href)); if (t) return t; }
+    let best = null;
+    for (const t of top) if (t.section >= 0 && t.section <= sectionIndex) best = t;
+    return best;
+  }
+  function pagesLeft(ch, pageEnd, sectionIndex) {
+    if (numPages.length && isNum(pageEnd)) {
+      const next = ch ? top.slice(ch.i + 1).find(t => t.section > (ch.section ?? -1)) : null;
+      const nextSection = next ? next.section : Infinity;
+      const after = numPages.filter(p => p.section >= nextSection && p.section >= 0);
+      const end = after.length ? Math.min(...after.map(p => p.n)) - 1 : Math.max(...numPages.map(p => p.n));
+      return { left: Math.max(0, end - +pageEnd), kind: 'print' };
+    }
+    if (view.isFixedLayout || !r.pages) return { left: null, kind: null };
+    return { left: Math.max(0, (r.pages - 2) - r.page), kind: 'screen' };
+  }
   view.addEventListener('relocate', e => {
-    const { cfi, fraction, tocItem } = e.detail;
+    const { cfi, fraction, tocItem, section } = e.detail;
     const first = pageAtStart(e.detail)?.label?.trim() ?? null, last = e.detail.pageItem?.label?.trim() ?? first;
-    opts.onRelocate({ cfi, fraction, chapter: tocItem?.label?.trim() ?? '', tocHref: tocItem?.href ?? null, page: first, pageEnd: last });
+    const ch = chapterOf(tocItem, section?.current ?? -1);
+    const { left, kind } = pagesLeft(ch, last, section?.current ?? -1);
+    opts.onRelocate({ cfi, fraction, chapter: tocItem?.label?.trim() ?? '', tocHref: tocItem?.href ?? null, page: first, pageEnd: last,
+      chapterNo: ch ? ch.i + 1 : null, chapters: top.length, pagesLeft: left, pagesKind: kind });
   });
 
   const frameOffset = doc => {
@@ -136,7 +187,14 @@ export async function open(container, file, opts) {
     // tap edges; no reliance on `click` (iOS). Swipes are handled by foliate's paginator itself.
     // The tap is handled two frames later: foliate's own touchend handler snaps the page in a
     // requestAnimationFrame callback, and a turn started before that snap was undone by it after a swipe.
-    const later = x => requestAnimationFrame(() => requestAnimationFrame(() => opts.onTap(x)));
+    // A tap on a highlight opens its note instead of turning the page (foliate's own 'show-annotation' relies on
+    // `click`, which iOS does not send for such taps).
+    const later = (x, local) => {
+      const ov = r.getContents?.().find(c => c.doc === doc)?.overlayer;
+      const [value] = local && ov ? ov.hitTest(local) : [];
+      if (value && opts.onAnnotation) { opts.onAnnotation(value); return; }
+      requestAnimationFrame(() => requestAnimationFrame(() => opts.onTap(x)));
+    };
     attachGestures(doc, { getOffsetX: () => frameOffset(doc).x, getSelection: () => doc.getSelection(), onTap: later });
     doc.addEventListener('keydown', opts.onKey);
     doc.addEventListener('touchend', () => opts.onUserAct?.(), { passive: true }); // swipes are turned by foliate itself
@@ -144,16 +202,49 @@ export async function open(container, file, opts) {
 
   await view.init({ lastLocation: opts.lastCfi || null });
 
+  // Page turns. foliate's paginator is locked while it turns a page (~100 ms) and while it loads the next
+  // section (seconds for a big, image-heavy chapter); a turn requested meanwhile is silently dropped. So:
+  // a turn asked for during a short page turn is queued (one, the latest direction) and runs when foliate is
+  // idle; during a chapter load it is dropped (running it afterwards would skip the chapter's first page) and
+  // the reader shows "Ielādē…" (onBusy) so the tap does not look ignored.
+  let pending = null, pendingSince = 0, queued = 0;
+  function turn(dir) {
+    if (pending) {
+      if (performance.now() - pendingSince < 250) queued = dir;
+      return pending;
+    }
+    pendingSince = performance.now();
+    const p = pending = Promise.resolve(dir > 0 ? view.next() : view.prev()).catch(e => console.warn('turn', e)).finally(() => {
+      pending = null;
+      opts.onBusy?.(false);
+      if (queued) { const d = queued; queued = 0; turn(d); }
+    });
+    setTimeout(() => { if (pending === p) opts.onBusy?.(true); }, 300);
+    return p;
+  }
+
   return {
     title: label(book.metadata?.title),
     view,
-    next: () => view.next(),
-    prev: () => view.prev(),
+    next: () => turn(1),
+    prev: () => turn(-1),
+    /** true while a page turn / chapter load is in progress (foliate ignores navigation meanwhile) */
+    get busy() { return !!pending; },
+    whenIdle: () => pending ?? Promise.resolve(),
     goTo: target => view.goTo(target),      // CFI or href
     goToFraction: f => view.goToFraction(f),
     toc: book.toc ?? [],                    // [{label, href, subitems}]
     pageList: book.pageList ?? [],          // [{label, href}] – print page numbers, when the book has them
-    setFontSize: pct => r.setStyles?.(css(pct)),
+    setFontSize: pct => { look.font = pct; r.setStyles?.(css(look)); },
+    setLineHeight: lh => { look.lh = lh; r.setStyles?.(css(look)); },
+    setTheme(theme) {
+      look.theme = theme; applyTheme(); r.setStyles?.(css(look));
+      // redraw highlights in the theme's colour
+      for (const { index } of r.getContents?.() ?? []) for (const cfi of highlights) if (indexOf(cfi) === index) view.addAnnotation({ value: cfi });
+    },
+    setMargin(gap) { r.setAttribute?.('gap', gap); r.render?.(); },
+    /** current screen within the section (tests) */
+    get screen() { return { page: r.page, pages: r.pages }; },
     async addHighlight(cfi) { highlights.add(cfi); await view.addAnnotation({ value: cfi }); },
     async removeHighlight(cfi) { highlights.delete(cfi); await view.deleteAnnotation({ value: cfi }); },
     clearSelection: () => view.deselect(),

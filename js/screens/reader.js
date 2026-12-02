@@ -1,35 +1,49 @@
-// EPUB reader (#/book/<id>[?at=<cfi>]). Phase 1: the 0.0.4 foliate reader (Saturs sheet, page jump,
-// pull-down bar) adapted to the library data layer; the redesign per makets/Reader.dc.html is phase 3.
+// EPUB reader (#/book/<id>[?at=<cfi>]) – makets/Reader.dc.html. foliate-js only.
+// Pull-down drawer bar (grabber at the top), "Aa" sheet (size, theme, line spacing, margins, page scans),
+// Saturs sheet (chapters + go to page), bottom status, selection pill (Izcelt | Piezīme) below the selection,
+// tap on a highlight opens its note.
 // epub-foliate.js exports open(container, file, opts) -> engine with:
-//   next(), prev(), goTo(cfi|href), goToFraction(f), toc, pageList, setFontSize(pct), addHighlight(cfi),
-//   removeHighlight(cfi), clearSelection(), setHideScans(on)
+//   next(), prev(), goTo(cfi|href), goToFraction(f), toc, pageList, setFontSize(pct), setLineHeight(x),
+//   setTheme(name), setMargin(gap), addHighlight(cfi), removeHighlight(cfi), clearSelection(), setHideScans(on)
 import * as store from '../store.js';
 import { sources, files as filesDB, annotations, settings } from '../db.js';
-import { $, esc, toast, openSheet, icon } from '../ui.js';
+import { $, esc, toast, icon } from '../ui.js';
 import { attachGestures } from '../gestures.js';
 import * as foliate from '../epub-foliate.js';
+import { noteSheet } from '../note-sheet.js';
+
+const listIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>';
+const pencil = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>';
+const THEME_NAMES = { light: 'Gaiša', sepia: 'Sēpija', dark: 'Tumša' };
+const FONT_MIN = 60, FONT_MAX = 250, FONT_STEP = 10;
 
 const TEMPLATE = `
 <div id="chrome" class="chrome">
-  <header class="bar reader-bar"><a class="back" href="#/library" aria-label="Atpakaļ uz bibliotēku">${icon.back}<span>Bibliotēka</span></a>
+  <header class="reader-bar">
+    <a class="icon-btn back" href="#/library" aria-label="Atpakaļ uz bibliotēku">${icon.back}</a>
     <h1 id="title"></h1>
-    <a class="icon-btn accent" id="notes-link" aria-label="Piezīmes">${icon.bookmark}<span id="ncount">0</span></a></header>
-  <div class="reader-tools">
-    <button id="toc-btn" class="primary">Saturs</button>
-    <button id="font-dec" aria-label="Mazāks burts">A−</button>
-    <button id="font-inc" aria-label="Lielāks burts">A+</button>
-    <button id="hide-scans" title="Slēpt lapu skenējumus">🖼 rādīti</button>
-  </div>
-  <div class="muted" id="status">Atver…</div>
+    <div class="rb-actions">
+      <button type="button" class="icon-btn" id="toc-btn" aria-label="Saturs">${listIcon}</button>
+      <button type="button" class="icon-btn aa-btn" id="aa-btn" aria-label="Burtu izmērs un tēma">Aa</button>
+      <a class="icon-btn notes-btn" id="notes-link" aria-label="Piezīmes">${icon.bookmark}<span id="ncount">0</span></a>
+    </div>
+  </header>
   <!-- pull-down drawer handle: hangs below the bar; when the bar is hidden it is the ~44px touch zone at the top -->
   <button id="grabber" class="grabber" type="button" aria-label="Izvēlne" aria-expanded="true" aria-controls="chrome"><span class="pill"></span></button>
 </div>
 <div id="viewer"></div>
-<button id="sel-btn" type="button">✎ Piezīme</button>
-<div id="toc-backdrop" class="sheet-backdrop"></div>
+<footer class="reader-status">
+  <div class="rs-track"><div id="rs-fill"></div></div>
+  <div class="rs-row"><span id="status">Atver…</span><span id="status-pct"></span></div>
+</footer>
+<div id="sel-pill" class="sel-pill" role="toolbar" aria-label="Iezīmētais teksts">
+  <button type="button" id="sel-hl"><span class="hl-dot"></span>Izcelt</button>
+  <button type="button" id="sel-note">${pencil}Piezīme</button>
+</div>
+<div id="r-backdrop" class="sheet-backdrop"></div>
 <div id="toc-sheet" class="sheet toc-sheet" role="dialog" aria-label="Saturs">
   <div class="grab"></div>
-  <div class="row"><h3 class="grow" style="margin:0">Saturs</h3><button id="toc-close">Aizvērt</button></div>
+  <div class="sheet-head"><span></span><h3>Saturs</h3><button type="button" class="link-btn" id="toc-close">Aizvērt</button></div>
   <div id="goto-page" class="card">
     <label for="page-input"><b>Pāriet uz lapu</b></label>
     <div class="row"><input id="page-input" type="number" inputmode="numeric" min="1" style="width:6em">
@@ -42,66 +56,111 @@ const TEMPLATE = `
       <button id="fraction-go" class="primary">Iet</button></div>
   </div>
   <ul class="list toc-list" id="toc-list"></ul>
+</div>
+<div id="aa-sheet" class="sheet aa-sheet" role="dialog" aria-label="Burtu izmērs un tēma">
+  <div class="grab"></div>
+  <div class="sheet-head"><span></span><h3>Teksts</h3><button type="button" class="link-btn strong" id="aa-close">Gatavs</button></div>
+  <div class="aa-size">
+    <button type="button" class="round-ghost aa-small" id="font-dec" aria-label="Mazāks burts">A</button>
+    <input type="range" id="font-range" min="${FONT_MIN}" max="${FONT_MAX}" step="${FONT_STEP}" aria-label="Burtu izmērs">
+    <button type="button" class="round-ghost aa-big" id="font-inc" aria-label="Lielāks burts">A</button>
+  </div>
+  <div class="aa-val" id="font-val"></div>
+  <div class="aa-label">Tēma</div>
+  <div class="theme-row" id="theme-row">${Object.entries(THEME_NAMES).map(([k, v]) => `<button type="button" class="theme-sw theme-${k}" data-theme="${k}"><span>Aa</span>${v}</button>`).join('')}</div>
+  <div class="aa-label">Rindstarpa</div>
+  <div class="segmented seg3" id="lh-row">${['Šaura', 'Vidēja', 'Plaša'].map((t, i) => `<button type="button" data-lh="${i}">${t}</button>`).join('')}</div>
+  <div class="aa-label">Malas</div>
+  <div class="segmented seg3" id="margin-row">${['Šauras', 'Vidējas', 'Platas'].map((t, i) => `<button type="button" data-margin="${i}">${t}</button>`).join('')}</div>
+  <label class="switch-row"><span>Slēpt lapu skenējumus</span><input type="checkbox" role="switch" id="hide-scans"></label>
+  <p class="sheet-foot">Izmērs, rindstarpa un malas tiek atcerētas katrai grāmatai; tēma – visām.</p>
 </div>`;
 
 export async function mount(el, route) {
   el.classList.add('reader');
   el.innerHTML = TEMPLATE;
   const cleanups = [];
-  const state = { bookId: route.id, engine: null, sel: null, font: 100, notes: [] };
+  const state = { bookId: route.id, engine: null, sel: null, notes: [], prefs: null, theme: 'light' };
   window.folioEpub = state; // for tests / debugging
   const status = msg => { $('#status').textContent = msg; };
 
-  // ---------- selection button ----------
-  const selBtn = $('#sel-btn');
+  // ---------- selection pill: [● Izcelt | ✎ Piezīme], BELOW the selection (the iOS callout sits above) ----------
+  const pill = $('#sel-pill');
+  const pillShown = () => pill.classList.contains('show');
   let hideTimer;
   function onSelection(sel) {
     clearTimeout(hideTimer);
     if (!sel || !sel.quote.trim()) {
       // small delay: on touch devices the selection may collapse just before our button's click
-      hideTimer = setTimeout(() => { selBtn.style.display = 'none'; state.sel = null; }, 400);
+      hideTimer = setTimeout(() => { pill.classList.remove('show'); state.sel = null; }, 400);
       return;
     }
     state.sel = sel;
     const r = sel.rect;
-    selBtn.style.display = 'inline-flex';
-    const bw = selBtn.offsetWidth || 120, bh = selBtn.offsetHeight || 44;
-    // BELOW the selection: the iOS system callout sits above it and cannot be removed.
-    let top = r.bottom + 12;
-    if (top + bh > innerHeight - 8) top = innerHeight - bh - 8;
+    pill.classList.add('show');
+    const bw = pill.offsetWidth || 200, bh = pill.offsetHeight || 44;
+    let top = r.bottom + 14;
+    const maxTop = innerHeight - bh - 8 - (document.querySelector('.reader-status')?.offsetHeight ?? 0);
+    if (top > maxTop) top = maxTop;
     let left = r.left + r.width / 2 - bw / 2;
     left = Math.max(8, Math.min(left, innerWidth - bw - 8));
-    selBtn.style.top = `${top}px`;
-    selBtn.style.left = `${left}px`;
+    pill.style.top = `${top}px`;
+    pill.style.left = `${left}px`;
   }
-  // keep the selection captured even if it collapses on touch start
-  selBtn.addEventListener('pointerdown', () => clearTimeout(hideTimer));
-  selBtn.addEventListener('click', async () => {
-    const sel = state.sel;
-    selBtn.style.display = 'none';
-    if (!sel) return;
-    const comment = await openSheet({ title: 'Piezīme', quote: sel.quote });
-    if (comment === null) return;
-    const note = await annotations.add({ sourceId: state.bookId, type: comment.trim() ? 'note' : 'highlight', pos: sel.cfi, quote: sel.quote, comment, chapter: sel.chapter || '' });
+  pill.addEventListener('pointerdown', () => clearTimeout(hideTimer));
+  const takeSelection = () => { const sel = state.sel; pill.classList.remove('show'); state.sel = null; state.engine?.clearSelection(); return sel; };
+  const notePage = () => state.location?.pageEnd || state.location?.page || null;
+  async function addNote(sel, data) {
+    const note = await annotations.add({ sourceId: state.bookId, pos: sel.cfi, quote: sel.quote, chapter: sel.chapter || state.location?.chapter || '', page: notePage(), ...data });
     state.notes.push(note);
-    state.engine?.clearSelection();
     try { await state.engine?.addHighlight(sel.cfi); } catch (e) { console.warn(e); }
-    toast('Piezīme saglabāta');
     renderCount();
-  });
+    return note;
+  }
+  $('#sel-hl').onclick = async () => {
+    const sel = takeSelection(); if (!sel) return;
+    await addNote(sel, { type: 'highlight', comment: '', tags: [] });
+    toast('Izcelts');
+  };
+  $('#sel-note').onclick = async () => {
+    const sel = takeSelection(); if (!sel) return;
+    const r = await noteSheet({ title: 'Jauna piezīme', quote: sel.quote });
+    if (!r) return;
+    await addNote(sel, { type: r.comment || r.tags.length ? 'note' : 'highlight', comment: r.comment, tags: r.tags });
+    toast('Piezīme saglabāta');
+  };
+  // tap on a highlight → its note (edit / delete)
+  async function onAnnotation(cfi) {
+    const note = [...state.notes].reverse().find(n => n.pos === cfi);
+    if (!note) return;
+    const r = await noteSheet({ title: 'Piezīme', quote: note.quote, comment: note.comment, tags: note.tags ?? [], canDelete: true });
+    if (!r) return;
+    if (r.delete) {
+      await annotations.remove(note.id);
+      state.notes = state.notes.filter(n => n !== note);
+      if (!state.notes.some(n => n.pos === cfi)) { try { await state.engine?.removeHighlight(cfi); } catch (e) { console.warn(e); } }
+      toast('Piezīme izdzēsta');
+    } else {
+      Object.assign(note, await annotations.update(note.id, { comment: r.comment, tags: r.tags, type: r.comment || r.tags.length ? 'note' : 'highlight' }));
+      toast('Piezīme saglabāta');
+    }
+    renderCount();
+  }
+  state.onAnnotation = onAnnotation; // tests
   function renderCount() { $('#ncount').textContent = state.notes.length; }
 
   // ---------- navigation ----------
   function onTap(x) {
     onUserAct();
-    if (selBtn.style.display === 'inline-flex') return; // a tap that dismisses a selection is not a page turn
+    if (pillShown()) return; // a tap that dismisses a selection is not a page turn
     const w = innerWidth;
     if (x < w * 0.3) state.engine?.prev();
     else if (x > w * 0.7) state.engine?.next();
   }
   function onKey(e) {
     onUserAct();
-    if ($('#sheet')?.classList.contains('open') || $('#toc-sheet').classList.contains('open')) return;
+    if (e.key === 'Escape' && openedSheet) { closeSheet(); return; }
+    if (openedSheet || document.querySelector('#book-note-sheet.open, #action-sheet.open')) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); state.engine?.prev(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); state.engine?.next(); }
   }
@@ -157,7 +216,8 @@ export async function mount(el, route) {
     const T = travel(), shown = 1 - (d.off ?? 0) / T;
     let open;
     if (Math.abs(d.vy) > 0.5) open = d.vy > 0;            // flick (px/ms)
-    else open = d.open ? shown > 0.6 : shown > 0.4;        // past 40% of the travel
+    // past 40% of the travel, and at least 44 px when opening (the 0.3.0 bar is short, so 40% alone is a twitch)
+    else open = d.open ? shown > 0.6 : shown * T >= Math.max(0.4 * T, 44);
     onUserAct();
     setChrome(open);
   }
@@ -184,42 +244,110 @@ export async function mount(el, route) {
   cleanups.push(() => { clearTimeout(relocTimer); saveSoon?.(); });
   let autoHidden = false, lastAct = 0;
   const onUserAct = () => { lastAct = Date.now(); };
-  function onRelocate({ cfi, chapter, tocHref, page, pageEnd, fraction }) {
+  // bottom status: "N. nodaļa · X lpp. līdz beigām" (of the chapter) on the left, % of the book on the right
+  function renderStatus() {
+    const l = state.location; if (!l) return;
+    const parts = [];
+    if (l.chapterNo) parts.push(`${l.chapterNo}. nodaļa`); else if (l.chapter) parts.push(l.chapter);
+    if (l.pagesLeft != null) parts.push(l.pagesLeft === 0 ? 'nodaļas beigas' : `${l.pagesLeft} lpp. līdz beigām`);
+    status(parts.join(' · '));
+    const pct = l.fraction != null ? Math.round(l.fraction * 100) : null;
+    $('#status-pct').textContent = pct != null ? `${pct}%` : '';
+    $('#rs-fill').style.width = `${pct ?? 0}%`;
+    const st = $('#status');
+    st.dataset.page = l.page ?? ''; st.title = [l.page && state.lastPage ? `lpp. ${pageText(l)} no ${state.lastPage}` : '', l.chapter].filter(Boolean).join(' · ');
+  }
+  function onRelocate({ cfi, chapter, tocHref, page, pageEnd, fraction, chapterNo, pagesLeft, pagesKind }) {
     // first page turn = a relocation shortly after a user action (foliate also relocates on its own while laying out)
     if (state.opened && !autoHidden && Date.now() - lastAct < 2000 && cfi !== state.location?.cfi) { autoHidden = true; setChrome(false); }
-    state.location = { cfi, chapter, tocHref, page, pageEnd, fraction };
-    const parts = [];
-    if (page && state.lastPage) parts.push(`lpp. ${pageText(state.location)} no ${state.lastPage}`);
-    if (fraction != null) parts.push(`${Math.round(fraction * 100)}%`);
-    if (chapter) parts.push(chapter);
-    status(parts.join(' · '));
+    state.location = { cfi, chapter, tocHref, page, pageEnd, fraction, chapterNo, pagesLeft, pagesKind };
+    renderStatus();
     clearTimeout(relocTimer);
     saveSoon = () => sources.setProgress(state.bookId, { pos: cfi, fraction, label: chapter || '' });
     relocTimer = setTimeout(() => { saveSoon(); saveSoon = null; }, 300);
   }
 
-  // ---------- font size ----------
-  async function setFont(pct) {
-    state.font = Math.max(60, Math.min(250, pct));
-    await settings.set('readerFont', state.font);
-    state.engine?.setFontSize(state.font);
-    toast(`Burtu izmērs ${state.font}%`, 1000);
+  // ---------- sheets (Saturs, Aa) share one backdrop ----------
+  const back = $('#r-backdrop');
+  let openedSheet = null;
+  function showSheet(sheet) {
+    closeSheet();
+    openedSheet = sheet;
+    back.classList.add('open'); sheet.classList.add('open');
   }
-  $('#font-dec').onclick = () => setFont(state.font - 10);
-  $('#font-inc').onclick = () => setFont(state.font + 10);
+  function closeSheet() {
+    if (!openedSheet) return;
+    openedSheet.classList.remove('open'); back.classList.remove('open');
+    openedSheet = null;
+    document.activeElement?.blur?.();
+  }
+  back.onclick = closeSheet;
 
-  // "Slēpt lapu skenējumus": hide full-page scan images in IA abbyy2epub books
-  const scansBtn = $('#hide-scans');
-  function renderScansBtn() { scansBtn.textContent = state.hideScans ? '🖼 slēpti' : '🖼 rādīti'; scansBtn.setAttribute('aria-pressed', String(state.hideScans)); }
-  scansBtn.onclick = async () => {
-    state.hideScans = !state.hideScans;
-    await settings.set('readerHideScans', state.hideScans);
-    renderScansBtn();
-    state.engine?.setHideScans?.(state.hideScans);
+  // ---------- "Aa": size, theme, line spacing, margins, page scans ----------
+  // size/spacing/margins/scans are remembered per book (source.reader); the theme for all books
+  const savePrefs = async () => {
+    const p = { ...state.prefs };
+    await sources.update(state.bookId, s => { s.reader = p; });
+    await settings.set('readerFont', p.font);            // default for books opened for the first time
+    await settings.set('readerHideScans', p.hideScans);
   };
+  function renderAa() {
+    const p = state.prefs;
+    $('#font-range').value = p.font;
+    $('#font-val').textContent = `${p.font}%`;
+    $('#font-dec').disabled = p.font <= FONT_MIN; $('#font-inc').disabled = p.font >= FONT_MAX;
+    for (const b of el.querySelectorAll('[data-theme]')) b.setAttribute('aria-pressed', String(b.dataset.theme === state.theme));
+    for (const b of el.querySelectorAll('[data-lh]')) b.setAttribute('aria-pressed', String(+b.dataset.lh === p.lh));
+    for (const b of el.querySelectorAll('[data-margin]')) b.setAttribute('aria-pressed', String(+b.dataset.margin === p.margin));
+    $('#hide-scans').checked = !!p.hideScans;
+  }
+  function applyThemeChrome() {
+    const t = foliate.THEMES[state.theme] ?? foliate.THEMES.light;
+    el.dataset.theme = state.theme;
+    $('#viewer').style.background = t.bg;          // = the book page: nothing light shows through while turning
+    $('#viewer').style.colorScheme = t.scheme;
+  }
+  async function setFont(pct) {
+    state.prefs.font = Math.max(FONT_MIN, Math.min(FONT_MAX, Math.round(pct / FONT_STEP) * FONT_STEP));
+    state.engine?.setFontSize(state.prefs.font);
+    renderAa(); await savePrefs();
+  }
+  $('#font-dec').onclick = () => setFont(state.prefs.font - FONT_STEP);
+  $('#font-inc').onclick = () => setFont(state.prefs.font + FONT_STEP);
+  $('#font-range').onchange = e => setFont(+e.target.value);
+  $('#font-range').oninput = e => { $('#font-val').textContent = `${e.target.value}%`; };
+  $('#theme-row').onclick = async e => {
+    const b = e.target.closest('[data-theme]'); if (!b) return;
+    state.theme = b.dataset.theme;
+    applyThemeChrome();
+    state.engine?.setTheme(state.theme);
+    renderAa();
+    await settings.set('readerTheme', state.theme);
+  };
+  $('#lh-row').onclick = async e => {
+    const b = e.target.closest('[data-lh]'); if (!b) return;
+    state.prefs.lh = +b.dataset.lh;
+    state.engine?.setLineHeight(foliate.LINE_HEIGHTS[state.prefs.lh]);
+    renderAa(); await savePrefs();
+  };
+  $('#margin-row').onclick = async e => {
+    const b = e.target.closest('[data-margin]'); if (!b) return;
+    state.prefs.margin = +b.dataset.margin;
+    state.engine?.setMargin(foliate.MARGINS[state.prefs.margin]);
+    renderAa(); await savePrefs();
+  };
+  // "Slēpt lapu skenējumus": hide full-page scan images in IA abbyy2epub books
+  $('#hide-scans').onchange = async e => {
+    state.prefs.hideScans = e.target.checked;
+    state.hideScans = state.prefs.hideScans;
+    state.engine?.setHideScans?.(state.hideScans);
+    await savePrefs();
+  };
+  $('#aa-btn').onclick = () => { renderAa(); showSheet($('#aa-sheet')); };
+  $('#aa-close').onclick = closeSheet;
 
   // ---------- "Saturs": table of contents + go to page / place ----------
-  const tocSheet = $('#toc-sheet'), tocBack = $('#toc-backdrop');
+  const tocSheet = $('#toc-sheet');
   const norm = h => (h || '').replace(/^\.?\//, '');
   const isNum = l => /^\d+$/.test(String(l).trim());
   function lastPageLabel(list) {
@@ -261,10 +389,10 @@ export async function mount(el, route) {
       $('#fraction-input').value = pct;
       $('#fraction-label').textContent = `${pct}%`;
     }
-    tocBack.classList.add('open'); tocSheet.classList.add('open');
+    showSheet(tocSheet);
     tocSheet.querySelector('li.current')?.scrollIntoView({ block: 'center' });
   }
-  function closeToc() { tocBack.classList.remove('open'); tocSheet.classList.remove('open'); document.activeElement?.blur?.(); }
+  const closeToc = closeSheet;
   async function goToPage(n) {
     const e = state.engine, list = e.pageList, want = String(n).trim();
     let item = list.find(p => p.label?.trim() === want);
@@ -281,7 +409,6 @@ export async function mount(el, route) {
   state.engine = null;
   $('#toc-btn').onclick = openToc;
   $('#toc-close').onclick = closeToc;
-  tocBack.onclick = closeToc;
   $('#page-go').onclick = () => goToPage($('#page-input').value);
   $('#page-input').addEventListener('keydown', ev => { if (ev.key === 'Enter') goToPage(ev.target.value); });
   $('#fraction-input').oninput = ev => { $('#fraction-label').textContent = `${ev.target.value}%`; };
@@ -293,9 +420,10 @@ export async function mount(el, route) {
   if (!src || src.removedAt || src.kind !== 'ebook') throw new Error('Grāmata nav atrasta');
   const [file0] = await filesDB.bySource(src.id);
   if (!file0) throw new Error('Grāmatas fails nav atrasts');
-  state.font = await settings.get('readerFont');
-  state.hideScans = !!(await settings.get('readerHideScans'));
-  renderScansBtn();
+  state.prefs = { font: await settings.get('readerFont'), lh: 1, margin: 1, hideScans: !!(await settings.get('readerHideScans')), ...(src.reader ?? {}) };
+  state.hideScans = !!state.prefs.hideScans;
+  state.theme = (await settings.get('readerTheme')) || 'light';
+  applyThemeChrome();
   $('#title').textContent = src.title;
   $('#notes-link').href = `#/notes/${encodeURIComponent(src.id)}`;
   state.notes = await annotations.bySource(src.id);
@@ -307,7 +435,10 @@ export async function mount(el, route) {
   const t0 = performance.now();
   // print page labels come in before the first relocate, so the status can say "lpp. N no M"
   state.engine = await foliate.open($('#viewer'), file, {
-    lastCfi: at || src.progress?.pos || null, font: state.font, hideScans: state.hideScans, onSelection, onRelocate, onTap, onKey, onUserAct,
+    lastCfi: at || src.progress?.pos || null, font: state.prefs.font, hideScans: state.hideScans, theme: state.theme,
+    lineHeight: foliate.LINE_HEIGHTS[state.prefs.lh] ?? foliate.LINE_HEIGHTS[1], margin: foliate.MARGINS[state.prefs.margin] ?? foliate.MARGINS[1],
+    onSelection, onRelocate, onTap, onKey, onUserAct, onAnnotation,
+    onBusy: busy => { if (busy) status('Ielādē…'); else renderStatus(); },
     onBook: book => { state.lastPage = lastPageLabel(book.pageList ?? []); },
     highlights: () => state.notes.map(n => n.pos),
   });

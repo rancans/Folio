@@ -308,9 +308,19 @@ audio.addEventListener('loadedmetadata', () => {
   if (f && !f.durationSec && isFinite(audio.duration)) { f.durationSec = audio.duration; filesDB.put(f); refreshChapterAbs(); }
   updatePositionState(); emit('time');
 });
+// the note preview stops at the captured point; timeupdate comes only every ~250 ms, so the last stretch is timed
+let previewTimer = 0;
+function checkPreview() {
+  const p = state.preview;
+  if (!p) return;
+  const left = (p.stopAt - absNow()) / (audio.playbackRate || 1);
+  clearTimeout(previewTimer);
+  if (left <= 0.05) { state.preview = null; audio.pause(); }
+  else if (left < 0.4) previewTimer = setTimeout(checkPreview, Math.max(0, left * 1000 - 20));
+}
 audio.addEventListener('timeupdate', () => {
   trackFurthest();
-  if (state.preview && absNow() >= state.preview.stopAt - 0.05) { state.preview = null; audio.pause(); }
+  checkPreview();
   if (state.sleep) checkSleep();
   const ci = chapterIndex();
   if (ci !== lastChapter) { lastChapter = ci; updateMeta(); emit('chapter'); }
