@@ -6,8 +6,8 @@ import { VERSION } from './version.js';
 
 export const FORMAT = 'folio-backup';
 const COVER_MAX = 50 * 1024;          // covers up to 50 KB travel as data URLs; larger ones are left out
-const LOCAL_ONLY_SETTINGS = ['persistAsked', 'persistResult', 'lastBackupAt', 'backupBannerUntil'];
-const REMINDER_DAYS = 14, SNOOZE_DAYS = 3, DAY = 86400000;
+const LOCAL_ONLY_SETTINGS = ['persistAsked', 'persistResult', 'lastBackupAt', 'backupBannerUntil', 'noteDrafts'];
+const REMINDER_DAYS = 7, REMINDER_NOTES = 10, SNOOZE_DAYS = 3, DAY = 86400000;
 
 const fold = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 export const sameWork = (a, b) => a.kind === b.kind && fold(a.title) === fold(b.title) && fold(a.author) === fold(b.author);
@@ -113,7 +113,11 @@ export async function adoptOrphans(src) {
 }
 
 // ---------- reminder ----------
-/** banner when the last full backup is ≥ 14 days old and notes changed since; null = no banner */
+/**
+ * Banner when notes changed (added, edited, deleted) since the last full backup AND it is ≥ 7 days since that
+ * backup (never backed up: since the first change) OR ≥ 10 notes changed. null = no banner.
+ * Returns {days, count}.
+ */
 export function backupReminder({ lastBackupAt, bannerUntil, notes, now = Date.now() }) {
   if (bannerUntil && now < Date.parse(bannerUntil)) return null;
   const since = lastBackupAt ? Date.parse(lastBackupAt) : null;
@@ -121,7 +125,7 @@ export function backupReminder({ lastBackupAt, bannerUntil, notes, now = Date.no
   if (!changed.length) return null;
   const from = since ?? Math.min(...changed.map(n => Date.parse(n.createdAt ?? n.updatedAt)));
   const days = Math.floor((now - from) / DAY);
-  return days >= REMINDER_DAYS ? { days } : null;
+  return days >= REMINDER_DAYS || changed.length >= REMINDER_NOTES ? { days, count: changed.length } : null;
 }
 export const daysWord = n => (n % 10 === 1 && n % 100 !== 11 ? 'dienu' : 'dienas');
 export const snoozeUntil = (now = Date.now()) => new Date(now + SNOOZE_DAYS * DAY).toISOString();

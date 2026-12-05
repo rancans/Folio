@@ -35,7 +35,8 @@ async function addFiles(page, files, count) {
   await page.setInputFiles('#add-input', files);
   await page.waitForFunction(n => document.querySelectorAll('.tile').length === n && document.querySelector('#import-progress').hidden, count, { timeout: 30000 });
 }
-const noToast = page => page.waitForFunction(() => !document.querySelector('.toast:not([hidden])'), null, { timeout: 6000 });
+// toasts queue (0.7.0): up to 3 waiting, ≥ 2.2 s each
+const noToast = page => page.waitForFunction(() => !document.querySelector('.toast:not([hidden])'), null, { timeout: 12000 });
 const tiles = page => page.$$eval('.tile', ts => ts.map(t => ({ label: t.getAttribute('aria-label'), meta: t.querySelector('.tile-meta').textContent, kind: t.dataset.kind, id: t.dataset.id, img: !!t.querySelector('img') })));
 
 test('SW precache list covers every shipped file and version matches', async () => {
@@ -58,7 +59,7 @@ test('SW precache list covers every shipped file and version matches', async () 
   const v1 = sw.match(/const VERSION = '([^']+)'/)[1];
   const v2 = fs.readFileSync(path.join(ROOT, 'js/version.js'), 'utf8').match(/VERSION = '([^']+)'/)[1];
   assert.equal(v1, v2);
-  assert.equal(v1, '0.6.1');
+  assert.equal(v1, '0.7.0');
 });
 
 test('offline: SW precaches the app; library, a stored book and the player load in airplane mode', async () => {
@@ -82,7 +83,7 @@ test('offline: SW precaches the app; library, a stored book and the player load 
   await page.click('#play');
   await page.waitForFunction(() => !window.folioAudio.audio.paused && window.folioAudio.audio.currentTime > 0.2, null, { timeout: 10000 });
   await page.goto(BASE + '#/settings'); await ready(page);
-  assert.equal(await page.textContent('#version'), '0.6.1');
+  assert.equal(await page.textContent('#version'), '0.7.0');
   await context.close();
 });
 
@@ -424,7 +425,7 @@ test('settings: storage, persisted status, version, furthest threshold saved', a
   assert.match(await page.textContent('#usage'), /no/);
   assert.match(await page.textContent('#persisted'), /^(Jā|Nē|nav atbalstīta)$/);
   assert.equal(await page.textContent('#backend'), 'OPFS');
-  assert.equal(await page.textContent('#version'), '0.6.1');
+  assert.equal(await page.textContent('#version'), '0.7.0');
   assert.equal(await page.inputValue('#furthest'), '60');
   await page.fill('#furthest', '120');
   await page.press('#furthest', 'Enter');
@@ -1581,7 +1582,7 @@ test('notes screen (ebook): by chapter with quotes, sort place/time, swipe left 
   assert.ok(await page.isEnabled('#export-btn'));
   assert.equal(await page.textContent('#export-path'), '→ 50_Lasisana/Gramatas/Jane Austen – Pride and Prejudice.md');
   await noToast(page);
-  assert.equal(await page.textContent('#export-note'), 'Vēl nav eksportēts');
+  assert.equal(await page.textContent('#export-note'), '3 neeksportētas piezīmes · Vēl nav eksportēts');
   await page.screenshot({ path: path.join(fixtures.DIR, 'notes-ebook.png') });
   // sort by time (newest first), remembered
   await page.click('#sort-btn'); await page.waitForSelector('#action-sheet.open');
@@ -1889,7 +1890,7 @@ test('backup: export everything → wipe → import restores 100%; twice adds no
   assert.match(file.name, /^folio-rezerve-\d{4}-\d\d-\d\d\.json$/);
   const data = JSON.parse(file.text);
   assert.deepEqual(Object.keys(data), ['format', 'schemaVersion', 'appVersion', 'exportedAt', 'sources', 'annotations', 'settings']);
-  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.6.1']);
+  assert.deepEqual([data.format, data.schemaVersion, data.appVersion], ['folio-backup', 1, '0.7.0']);
   assert.equal(data.sources.length, 2);
   for (const s of data.sources) assert.ok(!('coverBlob' in s) && !('fileIds' in s), 'metadata only');
   const au = data.sources.find(s => s.kind === 'audiobook');
@@ -1952,26 +1953,33 @@ test('backup: export everything → wipe → import restores 100%; twice adds no
   await context.close();
 });
 
-test('backup reminder: ≥ 14 days and notes changed since; "Taisīt" makes a backup; ✕ hides it for 3 days (fake clock)', async () => {
+test('backup reminder: notes changed since the backup AND (≥ 7 days OR ≥ 10 notes); "Taisīt" makes a backup; ✕ hides it for 3 days (fake clock)', async () => {
   const { context, page } = await appPage();
   await gotoApp(page);
   const pure = await page.evaluate(async () => {
     const { backupReminder: f, daysWord } = await import('./js/backup.js');
     const D = 86400000, now = Date.parse('2026-12-05T12:00:00Z'), iso = t => new Date(t).toISOString();
-    const note = t => ({ createdAt: iso(t), updatedAt: iso(t) });
+    const note = (t, extra = {}) => ({ createdAt: iso(t), updatedAt: iso(t), ...extra });
+    const many = (k, t) => Array.from({ length: k }, () => note(t));
     return {
       none: f({ notes: [], now }),
       neverOld: f({ notes: [note(now - 20 * D)], now }),
       neverNew: f({ notes: [note(now - 3 * D)], now }),
+      neverWeek: f({ notes: [note(now - 7 * D)], now }),
       oldNoChange: f({ lastBackupAt: iso(now - 20 * D), notes: [note(now - 30 * D)], now }),
       oldChanged: f({ lastBackupAt: iso(now - 20 * D), notes: [note(now - 30 * D), note(now - D)], now }),
-      recent: f({ lastBackupAt: iso(now - 10 * D), notes: [note(now - D)], now }),
+      week: f({ lastBackupAt: iso(now - 10 * D), notes: [note(now - D)], now }),
+      sixDays: f({ lastBackupAt: iso(now - 6 * D), notes: [note(now - D)], now }),
+      nine: f({ lastBackupAt: iso(now - 2 * D), notes: many(9, now - D), now }),
+      ten: f({ lastBackupAt: iso(now - 2 * D), notes: many(10, now - D), now }),
+      deletion: f({ lastBackupAt: iso(now - 8 * D), notes: [note(now - 30 * D, { updatedAt: iso(now - D), deleted: true })], now }),
       snoozed: f({ lastBackupAt: iso(now - 20 * D), bannerUntil: iso(now + D), notes: [note(now - D)], now }),
       words: [1, 14, 20, 21, 11, 31].map(n => daysWord(n)),
     };
   });
-  assert.deepEqual(pure, { none: null, neverOld: { days: 20 }, neverNew: null, oldNoChange: null, oldChanged: { days: 20 }, recent: null, snoozed: null,
-    words: ['dienu', 'dienas', 'dienas', 'dienu', 'dienas', 'dienu'] });
+  assert.deepEqual(pure, { none: null, neverOld: { days: 20, count: 1 }, neverNew: null, neverWeek: { days: 7, count: 1 }, oldNoChange: null,
+    oldChanged: { days: 20, count: 1 }, week: { days: 10, count: 1 }, sixDays: null, nine: null, ten: { days: 2, count: 10 },
+    deletion: { days: 8, count: 1 }, snoozed: null, words: ['dienu', 'dienas', 'dienas', 'dienu', 'dienas', 'dienu'] });
   // in the library
   await addFiles(page, [fx.epub], 1);
   await page.evaluate(async () => {
@@ -2132,11 +2140,14 @@ test('accessibility: names, 44 px targets and text contrast on every screen and 
       await annotations.add({ sourceId: book.id, type: 'note', pos: 'epubcfi(/6/4!/4/2)', quote: 'Q', comment: 'Komentārs', tags: ['ideja'], chapter: 'Chapter 1' });
       await annotations.add({ sourceId: audio.id, type: 'note', pos: { file: 0, t: 3 }, comment: 'Audio komentārs', tags: ['darbam'] });
       await settings.set('lastBackupAt', new Date(Date.now() - 40 * 86400000).toISOString());
+      await settings.set('noteDrafts', { [audio.id]: { key: audio.id, sourceId: audio.id, sourceKind: 'audiobook', sourceTitle: audio.title, kind: 'new', what: 'audio', origin: 'player', pos: { file: 0, t: 5 }, abs: 5, absAtOpen: 5, comment: 'Nepabeigts', tags: [], createdAt: new Date().toISOString() } });
       return { book: book.id, audio: audio.id };
     });
     await page.reload(); await ready(page);
     assert.ok(await page.$('#backup-banner'));
+    assert.ok(await page.$('.draft-card') && await page.$('#unexported-row') && await page.$('.tile .new-badge'));
     await check(page, `${scheme}: library + banner`);
+    await page.evaluate(() => import('./js/db.js').then(m => m.settings.set('noteDrafts', {}))); // the player would reopen it
     await page.fill('#search', 'koment'); await page.waitForSelector('.note-hit');
     await check(page, `${scheme}: search`);
     await page.fill('#search', '');
@@ -2606,9 +2617,9 @@ test('PDF: select text → Izcelt / Piezīme with the quote, highlight drawn and
   const md = await shared(page);
   assert.match(md.text, /^kind: pdf$/m);
   assert.match(md.text, /^## Ievads$/m);
-  assert.match(md.text, new RegExp(`### \\[lpp\\. 2\\]\\(${BASE.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}#/book/${id}\\?page=2\\)\\n> possession of a good fortune, must be in want of a wife\\.\\n\\nOtrā lapa\\n#ideja \\^f-[0-9a-f]{4,}`));
+  assert.match(md.text, new RegExp(`### \\[lpp\\. 2\\]\\(${BASE.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}#/book/${id}\\?page=2&l=lpp\\.%202&s=Teksta%20PDF\\)\\n> possession of a good fortune, must be in want of a wife\\.\\n\\nOtrā lapa\\n#ideja \\^f-[0-9a-f]{4,}`));
   fs.writeFileSync(path.join(fixtures.DIR, 'shared-pdf.md'), md.text);
-  assert.match(md.text, /### \[lpp\. 3\]\(.*\?page=3\)\n\nVisa lapa\n\^f-/, "a page note has no quote line");
+  assert.match(md.text, /### \[lpp\. 3\]\(.*\?page=3&l=[^)]*\)\n\nVisa lapa\n\^f-/, "a page note has no quote line");
   fs.writeFileSync(path.join(fixtures.DIR, 'shared-pdf.md'), md.text);
   // the card (and the exported link) opens the reader at that page
   await page.click('.note-card >> nth=2');
@@ -2869,6 +2880,360 @@ test('real book (local only): foliate opens it, pages 20 times without stalls, j
   assert.ok(hidden[0] > 100 && hidden[0] < hidden[1]);
   await openAa(page); await page.click('#hide-scans'); await closeAa(page);
   assert.deepEqual(csp, []);
+  await context.close();
+});
+
+// ---------------------------------------------------------------- 0.7.0: audit fixes
+const draftsNow = page => page.evaluate(async () => Object.values((await (await import('./js/db.js')).settings.get('noteDrafts')) ?? {}));
+/** wait until the stored drafts satisfy fn (they are written ≤ 300 ms after typing) */
+async function waitDraft(page, fn) {
+  for (const t0 = Date.now(); Date.now() - t0 < 5000; await page.waitForTimeout(100)) if (fn(await draftsNow(page))) return;
+  throw new Error('draft not stored: ' + JSON.stringify(await draftsNow(page)));
+}
+/** select the first characters of a paragraph in the book frame */
+const selectPara = (page, id, len = 60) => frameEval(page, ({ id, len }) => {
+  const p = document.getElementById(id), r = document.createRange();
+  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, Math.min(len, p.firstChild.length));
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+  return r.toString();
+}, { id, len });
+
+test('drafts (audio): text, tags and the −10 s time survive a reload; backdrop/Esc do not close; Atcelt asks; library card → Turpināt (no playback)', async () => {
+  const { context, page } = await openAudiobook([fx.long]);
+  const id = await page.evaluate(() => window.folioAudio.state.source.id);
+  await page.evaluate(async () => (await import('./js/audio-engine.js')).seekAbs(40));
+  await page.click('#play');
+  await page.waitForFunction(() => !window.folioAudio.audio.paused);
+  await page.click('#note');
+  await page.waitForSelector('#note-sheet.open'); await page.waitForTimeout(300);
+  const captured = Math.floor(await absNow(page));
+  await page.click('#note-minus10');
+  await page.fill('#note-text', 'Melnraksts par sistēmu');
+  await page.click('#note-tags [data-tag="ideja"]');
+  // a stray tap on the backdrop and Esc keep the sheet (it shakes)
+  await page.mouse.click(196, 60);
+  await page.waitForTimeout(300);
+  assert.ok(await page.$('#note-sheet.open'), 'backdrop tap with text does not close');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+  assert.ok(await page.$('#note-sheet.open'), 'Esc with text does not close');
+  // Atcelt asks; "Turpināt rakstīt" keeps everything
+  await page.click('#note-cancel');
+  await page.waitForSelector('#confirm-sheet.open');
+  assert.equal(await page.textContent('#confirm-sheet h3'), 'Atmest piezīmi?');
+  assert.deepEqual(await page.$$eval('#confirm-sheet .sheet-actions button', b => b.map(x => x.textContent)), ['Atmest', 'Turpināt rakstīt']);
+  await page.click('#confirm-cancel');
+  await page.waitForFunction(() => !document.querySelector('#confirm-sheet.open'));
+  assert.equal(await page.inputValue('#note-text'), 'Melnraksts par sistēmu');
+  await waitDraft(page, d => d.length === 1 && d[0].comment === 'Melnraksts par sistēmu' && d[0].tags.includes('ideja'));
+  const [d] = await draftsNow(page);
+  assert.deepEqual([d.key, d.sourceId, d.kind, d.what, Math.round(d.abs), Math.round(d.absAtOpen)], [id, id, 'new', 'audio', captured - 10, captured]);
+  // the app is killed (reload) with the sheet open
+  await page.goto(BASE + '#/library'); await page.reload(); await ready(page);
+  await page.waitForSelector('.draft-card');
+  const card = (await page.textContent('.draft-card .draft-text')).replace(/\s+/g, ' ').trim();
+  assert.equal(card, `Nepabeigta piezīme · long-90 · 00:00:${captured - 10} Melnraksts par sistēmu`);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'draft-library.png') });
+  await page.click('.draft-card [data-draft-go]'); await ready(page);
+  await page.waitForSelector('#note-sheet.open'); await page.waitForTimeout(300);
+  assert.equal(await page.inputValue('#note-text'), 'Melnraksts par sistēmu');
+  assert.equal(await page.textContent('#note-time'), `00:00:${captured - 10}`, 'the adjusted time, not re-captured');
+  assert.equal(await page.getAttribute('#note-tags [data-tag="ideja"]', 'aria-pressed'), 'true');
+  await page.screenshot({ path: path.join(fixtures.DIR, 'draft-player-restored.png') });
+  await page.click('#note-save');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  await page.waitForTimeout(500);
+  assert.ok(await page.evaluate(() => window.folioAudio.audio.paused), 'reopened from a draft: no playback after saving');
+  const n = await page.evaluate(async id => (await (await import('./js/db.js')).annotations.bySource(id))[0], id);
+  assert.deepEqual([n.comment, n.tags, Math.round(n.pos.t)], ['Melnraksts par sistēmu', ['ideja'], captured - 10]);
+  assert.deepEqual(await draftsNow(page), [], 'saved → draft gone');
+  // Atcelt → Atmest discards; an empty sheet closes on the backdrop as before
+  await page.click('#note'); await page.waitForSelector('#note-sheet.open'); await page.waitForTimeout(300);
+  await page.fill('#note-text', 'nevajag');
+  await page.click('#note-cancel'); await page.waitForSelector('#confirm-sheet.open');
+  await page.click('#confirm-ok');
+  await page.waitForFunction(() => !document.querySelector('#note-sheet.open'));
+  await page.waitForTimeout(400);
+  assert.deepEqual(await draftsNow(page), []);
+  await page.click('#note'); await page.waitForSelector('#note-sheet.open'); await page.waitForTimeout(300);
+  await page.mouse.click(196, 60);
+  await page.waitForFunction(() => !document.querySelector('#note-sheet.open'));
+  // a draft left in the player is offered when the player opens again
+  await page.click('#note'); await page.waitForSelector('#note-sheet.open'); await page.waitForTimeout(300);
+  await page.fill('#note-text', 'vēlāk');
+  await page.waitForTimeout(400);
+  await page.goto(BASE + '#/audio/' + id); await page.reload(); await ready(page); // the plain route (no &draft=)
+  await page.waitForSelector('.toast .toast-action');
+  assert.match(await page.textContent('.toast .toast-text'), /^Nepabeigta piezīme · 00:00:\d\d$/);
+  await page.click('.toast .toast-action');
+  await page.waitForSelector('#note-sheet.open');
+  assert.equal(await page.inputValue('#note-text'), 'vēlāk');
+  await context.close();
+});
+
+test('drafts (EPUB): selection note restored with its CFI and quote after a reload; page note pencil (EPUB); edit draft from the notes screen', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  const id = await page.evaluate(() => window.folioEpub.bookId);
+  const quote = await selectPara(page, 'c1p3');
+  await page.waitForSelector('#sel-pill', { state: 'visible' });
+  await page.click('#sel-note');
+  await page.waitForSelector('#book-note-sheet.open'); await page.waitForTimeout(250);
+  await page.fill('#bn-text', 'Atzīme par Netherfield');
+  await page.click('#bn-tags [data-tag="citāts"]');
+  await page.mouse.click(196, 40); await page.waitForTimeout(300);
+  assert.ok(await page.$('#book-note-sheet.open'), 'backdrop tap with text does not close');
+  await waitDraft(page, d => d.length === 1 && d[0].comment === 'Atzīme par Netherfield');
+  const [d] = await draftsNow(page);
+  assert.equal(d.what, 'selection'); assert.equal(d.quote, quote); assert.match(d.pos, /^epubcfi\(/); assert.equal(d.key, `${id}|${d.pos}`);
+  // reload: the reader offers it (toast with "Turpināt"); no live selection is needed
+  await page.reload(); await ready(page);
+  await page.waitForSelector('.toast .toast-action');
+  await page.click('.toast .toast-action');
+  await page.waitForSelector('#book-note-sheet.open'); await page.waitForTimeout(250);
+  assert.equal(await page.textContent('#bn-quote'), quote);
+  assert.equal(await page.inputValue('#bn-text'), 'Atzīme par Netherfield');
+  assert.equal(await page.getAttribute('#bn-tags [data-tag="citāts"]', 'aria-pressed'), 'true');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  const n = await page.evaluate(async id => (await (await import('./js/db.js')).annotations.bySource(id))[0], id);
+  assert.deepEqual([n.pos, n.quote, n.comment, n.tags, n.type], [d.pos, quote, 'Atzīme par Netherfield', ['citāts'], 'note']);
+  await page.waitForTimeout(400);
+  assert.deepEqual(await draftsNow(page), []);
+  // B3: "Piezīme lapai" pencil in the EPUB bar
+  assert.ok(await page.isVisible('#page-note-btn'));
+  await page.click('#page-note-btn');
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.textContent('#book-note-sheet h3'), 'Piezīme lapai');
+  await page.fill('#bn-text', 'Visa lapa');
+  await page.click('#bn-save');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '2');
+  const pn = await page.evaluate(async id => (await (await import('./js/db.js')).annotations.bySource(id)).find(x => x.comment === 'Visa lapa'), id);
+  assert.equal(pn.pos, await page.evaluate(() => window.folioEpub.location.cfi));
+  // edit on the notes screen → reload → library card → Turpināt reopens the edit there; Atcelt → Atmest keeps the note
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  await page.evaluate(id => { document.querySelector('.screen-notes').folioNoteActions(id); }, n.id);
+  await page.waitForSelector('#action-sheet.open'); await page.click('#action-sheet button:has-text("Rediģēt")');
+  await page.waitForSelector('#book-note-sheet.open');
+  await page.fill('#bn-text', 'Pārrakstīts, bet nesaglabāts');
+  await waitDraft(page, d => d.length === 1 && d[0].kind === 'edit');
+  await page.goto(BASE + '#/library'); await page.reload(); await ready(page);
+  await page.waitForSelector('.draft-card');
+  assert.match(await page.textContent('.draft-card'), /Nepabeigta piezīme · Pride and Prejudice · /);
+  await page.click('.draft-card [data-draft-go]'); await ready(page);
+  assert.equal(await page.evaluate(() => location.hash.split('?')[0]), '#/notes/' + id);
+  await page.waitForSelector('#book-note-sheet.open');
+  assert.equal(await page.inputValue('#bn-text'), 'Pārrakstīts, bet nesaglabāts');
+  await page.click('#bn-cancel'); await page.waitForSelector('#confirm-sheet.open'); await page.click('#confirm-ok');
+  await page.waitForFunction(() => !document.querySelector('#book-note-sheet.open'));
+  await page.waitForTimeout(300);
+  assert.deepEqual(await draftsNow(page), []);
+  assert.equal(await page.textContent(`[data-id="${n.id}"] .note-text`), 'Atzīme par Netherfield', 'the note itself is untouched');
+  // library card "Atmest" asks, then forgets the draft
+  await page.evaluate(async d => { const db = await import('./js/db.js'); await db.settings.set('noteDrafts', { [d.key]: { ...d, comment: 'pazudīs' } }); }, d);
+  await page.goto(BASE + '#/library'); await ready(page);
+  await page.click('.draft-card [data-draft-drop]');
+  await page.waitForSelector('#confirm-sheet.open');
+  assert.equal(await page.textContent('#confirm-sheet h3'), 'Atmest piezīmi?');
+  await page.click('#confirm-ok');
+  await page.waitForFunction(() => !document.querySelector('.draft-card'));
+  assert.deepEqual(await draftsNow(page), []);
+  await context.close();
+});
+
+test('undo delete: "Piezīme izdzēsta · Atsaukt" for 5 s on the notes screen and in the reader (highlight comes back)', async () => {
+  const { context, page } = await openIn('foliate', fx.prose);
+  const id = await page.evaluate(() => window.folioEpub.bookId);
+  await selectPara(page, 'c1p1');
+  await page.waitForSelector('#sel-pill', { state: 'visible' });
+  await page.click('#sel-hl');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  const [hl] = await page.evaluate(async id => (await (await import('./js/db.js')).annotations.bySource(id)), id);
+  await noToast(page);
+  // reader: tap on the highlight → Dzēst → Atsaukt
+  await page.evaluate(cfi => { window.folioEpub.onAnnotation(cfi); }, hl.pos);
+  await page.waitForSelector('#book-note-sheet.open');
+  await page.click('#bn-delete');
+  await page.waitForSelector('.toast .toast-action');
+  assert.equal(await page.textContent('.toast .toast-text'), 'Piezīme izdzēsta');
+  const b = await page.$eval('.toast .toast-action', e => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height, t: e.textContent, live: e.closest('.toast').getAttribute('aria-live') }; });
+  assert.ok(b.w >= 44 && b.h >= 44, JSON.stringify(b)); assert.equal(b.t, 'Atsaukt'); assert.equal(b.live, 'polite');
+  assert.equal(await page.textContent('#ncount'), '0');
+  await page.waitForFunction(() => !document.querySelector('#book-note-sheet'));
+  await page.screenshot({ path: path.join(fixtures.DIR, 'undo-toast.png') });
+  await page.click('.toast .toast-action');
+  await page.waitForFunction(() => document.querySelector('#ncount').textContent === '1');
+  const back = await page.evaluate(async id => (await (await import('./js/db.js')).annotations.bySource(id, { deleted: true })), id);
+  assert.deepEqual(back.map(n => [n.id, 'deleted' in n]), [[hl.id, false]]);
+  assert.ok(await page.evaluate(() => window.folioEpub.notes.length === 1));
+  // notes screen
+  await page.goto(BASE + '#/notes/' + id); await ready(page);
+  await page.evaluate(id => { document.querySelector('.screen-notes').folioNoteActions(id); }, hl.id);
+  await page.waitForSelector('#action-sheet.open'); await page.click('#action-sheet button:has-text("Dzēst")');
+  await page.waitForFunction(() => !document.querySelector('.note-card'));
+  await page.waitForSelector('.toast .toast-action');
+  await page.click('.toast .toast-action');
+  await page.waitForSelector(`[data-id="${hl.id}"]`);
+  // without Atsaukt the toast goes away after 5 s and the note stays deleted
+  await page.evaluate(id => { document.querySelector('.screen-notes').folioNoteActions(id); }, hl.id);
+  await page.waitForSelector('#action-sheet.open'); await page.click('#action-sheet button:has-text("Dzēst")');
+  await page.waitForSelector('.toast .toast-action');
+  const t0 = Date.now();
+  await page.waitForFunction(() => !document.querySelector('.toast .toast-action'), null, { timeout: 9000 });
+  assert.ok(Date.now() - t0 > 4000, 'shown about 5 s');
+  assert.equal(await page.$(`[data-id="${hl.id}"]`), null);
+  await context.close();
+});
+
+/** share stub that keeps every file of one share() call */
+const stubShareAll = (page, how = 'ok') => page.evaluate(how => {
+  window.__shares = [];
+  navigator.canShare = () => how !== 'none';
+  navigator.share = async d => {
+    if (how === 'cancel') throw new DOMException('cancelled', 'AbortError');
+    window.__shares.push(await Promise.all(d.files.map(async f => ({ name: f.name, type: f.type, text: await f.text() }))));
+  };
+}, how);
+
+test('unexported notes: badges on tiles and the continue card, notes screen count, "Eksportēt visu jauno" shares all files in one call (cancel records nothing), removed books included', async () => {
+  const { context, page } = await appPage(RIGA);
+  await gotoApp(page);
+  await addFiles(page, [fx.prose], 1);
+  await addFiles(page, [fx.chBoth], 2);
+  const ids = await page.evaluate(async () => {
+    const { sources, annotations } = await import('./js/db.js');
+    const all = await sources.all(), book = all.find(s => s.kind === 'ebook'), audio = all.find(s => s.kind === 'audiobook');
+    await annotations.add({ id: 'u-b1', sourceId: book.id, type: 'note', pos: 'epubcfi(/6/4!/4/2)', quote: 'Q', comment: 'Pirmā', chapter: 'Chapter 1' });
+    await annotations.add({ id: 'u-b2', sourceId: book.id, type: 'highlight', pos: 'epubcfi(/6/4!/4/4)', quote: 'Q2', comment: '', chapter: 'Chapter 1' });
+    await annotations.add({ id: 'u-a1', sourceId: audio.id, type: 'note', pos: { file: 0, t: 3 }, comment: 'Audio' });
+    await sources.touch(book.id);
+    return { book: book.id, audio: audio.id };
+  });
+  await page.reload(); await ready(page);
+  const badge = id => page.$eval(`.tile[data-id="${id}"]`, t => [t.querySelector('.new-badge')?.textContent ?? null, t.getAttribute('aria-label')]);
+  assert.deepEqual(await badge(ids.book), ['2 jaunas', 'Pride and Prejudice, Jane Austen, 2 jaunas piezīmes']);
+  assert.equal((await badge(ids.audio))[0], '1 jauna');
+  assert.equal(await page.getAttribute(`.tile[data-id="${ids.audio}"] .new-badge`, 'aria-label'), '1 jauna piezīme, nav eksportēta');
+  assert.equal(await page.textContent('#continue .new-badge'), '2 jaunas');
+  assert.equal(await page.textContent('#unexported-row span'), '3 piezīmes nav eksportētas');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'library-unexported.png') });
+  // cancel: nothing is recorded
+  await stubShareAll(page, 'cancel');
+  await page.click('#export-all');
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(async () => (await (await import('./js/db.js')).sources.all()).filter(s => s.lastExportedAt).length), 0);
+  assert.ok(await page.$('#unexported-row'));
+  // share: both files in ONE call, then lastExportedAt for each
+  await stubShareAll(page);
+  await page.click('#export-all');
+  await page.waitForFunction(() => window.__shares.length === 1);
+  const files = await page.evaluate(() => window.__shares[0]);
+  assert.deepEqual(files.map(f => [f.name, f.type]).sort(), [['Jane Austen – Pride and Prejudice.md', 'text/markdown'], [files.find(f => f.text.includes('kind: audiobook')).name, 'text/markdown']].sort());
+  assert.match(files.find(f => f.text.includes('kind: ebook')).text, /Pirmā/);
+  await page.waitForFunction(() => !document.querySelector('#unexported-row'));
+  assert.equal(await page.$('.tile .new-badge'), null);
+  const exp = await page.evaluate(async () => (await (await import('./js/db.js')).sources.all()).map(s => [s.kind, !!s.lastExportedAt, s.obsidianPath]));
+  assert.deepEqual(exp.map(x => x[1]), [true, true]);
+  // an edit and a deletion after the export count again; the notes screen says so
+  await page.evaluate(async () => { const { annotations } = await import('./js/db.js'); await new Promise(r => setTimeout(r, 20)); await annotations.update('u-b1', { comment: 'Pirmā (labota)' }); await annotations.remove('u-b2'); });
+  await page.reload(); await ready(page);
+  assert.equal((await badge(ids.book))[0], '2 jaunas');
+  assert.equal(await page.textContent('#unexported-row span'), '2 piezīmes nav eksportētas');
+  await gotoApp(page, '#/notes/' + ids.book);
+  assert.match(await page.textContent('#export-note'), /^2 neeksportētas piezīmes · Eksportēts: šodien \d\d:\d\d$/);
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'notes-unexported.png') });
+  // a removed book with kept notes is still exported
+  await page.evaluate(async () => { const { annotations } = await import('./js/db.js'); await annotations.add({ id: 'u-a2', sourceId: (await (await import('./js/db.js')).sources.all()).find(s => s.kind === 'audiobook').id, type: 'note', pos: { file: 0, t: 5 }, comment: 'Vēl viena' }); });
+  await page.evaluate(async id => (await import('./js/import.js')).deleteSource(id, { keepNotes: true }), ids.audio);
+  await gotoApp(page, '#/library');
+  assert.equal(await page.textContent('#unexported-row span'), '3 piezīmes nav eksportētas');
+  // no file sharing → one download per file
+  await stubShareAll(page, 'none');
+  const dls = [];
+  page.on('download', d => dls.push(d.suggestedFilename()));
+  await page.click('#export-all');
+  await page.waitForFunction(() => !document.querySelector('#unexported-row'), null, { timeout: 8000 });
+  assert.equal(dls.length, 2, dls.join());
+  assert.ok(await page.evaluate(async id => !!(await (await import('./js/db.js')).sources.get(id)).lastExportedAt, ids.audio), 'the removed book is marked too');
+  await context.close();
+});
+
+test('deep link to a book that is not on this device: Latvian explanation, the place from the link, "Uz bibliotēku"', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page, '#/book/s-nav-te?page=12&l=lpp.%2012&s=Mana%20gr%C4%81mata');
+  await page.waitForSelector('#error-state');
+  assert.equal(await page.getAttribute('#error-state', 'data-code'), 'nosource');
+  assert.equal(await page.textContent('#error-state h2'), 'Šīs grāmatas nav šajā ierīcē');
+  assert.match(await page.textContent('#error-state p'), /Folio citā ierīcē.*pārlūkā, nevis instalētajā lietotnē/);
+  assert.deepEqual(await page.$$eval('#error-place > *', e => e.map(x => x.textContent)), ['Mana grāmata', 'lpp. 12']);
+  assert.equal(await page.getAttribute('#error-state a.btn.primary', 'href'), '#/library');
+  await noToast(page);
+  await page.screenshot({ path: path.join(fixtures.DIR, 'deeplink-elsewhere.png') });
+  assert.deepEqual(await a11yAudit(page), []);
+  const place = async h => { await gotoApp(page, h); await page.waitForSelector('#error-place'); return page.$$eval('#error-place > *', e => e.map(x => x.textContent)); };
+  assert.deepEqual(await place('#/audio/s-x?at=1:3723.50'), ['2. fails · 01:02:03']);
+  assert.deepEqual(await place('#/audio/s-x?at=1:3723.50&l=01%3A23%3A45&s=Audio'), ['Audio', '01:23:45']);
+  assert.deepEqual(await place('#/book/s-x?at=epubcfi(%2F6%2F4!%2F4)'), ['vieta grāmatā']);
+  assert.deepEqual(await place('#/book/s-x?page=7'), ['lpp. 7']);
+  await context.close();
+});
+
+test('toasts queue (≥ 2.2 s each, max 3 waiting, no duplicates); unsupported files go to the import card; settings texts; sleep text without volume control', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  const txt = path.join(fixtures.DIR, 'piezimes.txt');
+  fs.writeFileSync(txt, 'nav grāmata');
+  await page.setInputFiles('#add-input', [txt]);
+  await page.waitForSelector('#import-skipped');
+  assert.match(await page.textContent('#import-skipped'), /Neatbalstīts formāts[\s\S]*piezimes\.txt/);
+  assert.equal(await page.$('.toast:not([hidden])'), null, 'no toast for it');
+  await page.click('#import-skipped-close');
+  await page.waitForFunction(() => !document.querySelector('#import-skipped'));
+  const seen = await page.evaluate(async () => {
+    const { toast } = await import('./js/ui.js');
+    const text = () => document.querySelector('.toast:not([hidden]) .toast-text')?.textContent ?? null;
+    for (const m of ['A', 'B', 'C', 'C', 'D', 'E']) toast(m);
+    const out = [text()];
+    for (let i = 0; i < 4; i++) { await new Promise(r => setTimeout(r, 2300)); out.push(text()); }
+    return out;
+  });
+  assert.deepEqual(seen, ['A', 'C', 'D', 'E', null], 'B was the oldest waiting when a 4th arrived; C only once');
+  await gotoApp(page, '#/settings');
+  const foot = await page.$$eval('.group-foot', f => f.map(x => x.textContent));
+  assert.ok(foot.includes('Tālākā vieta tiek fiksēta, kad no vienas vietas bez pārtīšanas noklausīts vismaz tik ilgi.'));
+  assert.ok(foot.some(t => t.startsWith('Mapes: 50_Lasisana/Gramatas, 50_Lasisana/Audiogramatas, 50_Lasisana/PDF, 50_Lasisana/Video.')));
+  await context.close();
+  // sleep timer: where the page cannot set the volume (iOS), no fade is promised
+  for (const [ios, want] of [[false, /^Pēdējās 10 sekundes skaņa pakāpeniski apklust\. Pauze taimeri neatceļ\.$/], [true, /^Atskaņošana apstāsies bez pakāpeniskas apklušanas\. Pauze taimeri neatceļ\.$/]]) {
+    const init = ios ? () => { Object.defineProperty(HTMLMediaElement.prototype, 'volume', { get() { return 1; }, set() {}, configurable: true }); } : null;
+    const { context: c2, page: p2 } = await openAudiobook([fx.a1], { init });
+    await p2.click('#sleep'); await p2.waitForSelector('#sleep-sheet.open');
+    assert.match(await p2.textContent('#sleep-foot'), want);
+    await c2.close();
+  }
+});
+
+test('library search: typing keeps the same input element and focus; only the results are redrawn', async () => {
+  const { context, page } = await appPage();
+  await gotoApp(page);
+  await addFiles(page, [fx.prose], 1);
+  await addFiles(page, [fx.chBoth], 2);
+  await page.evaluate(() => { window.__search = document.querySelector('#search'); window.__head = document.querySelector('.segmented'); });
+  await page.click('#search');
+  await page.keyboard.type('pride', { delay: 30 });
+  assert.ok(await page.evaluate(() => document.querySelector('#search') === window.__search && document.activeElement === window.__search), 'same input, still focused');
+  assert.equal(await page.inputValue('#search'), 'pride');
+  assert.equal(await page.textContent('#count'), 'Visi avoti · 1');
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.evaluate(() => [document.querySelector('#search').selectionStart, document.activeElement.id].join()), '4,search');
+  await page.click('[data-filter="audio"]');
+  assert.ok(await page.evaluate(() => document.querySelector('#search') === window.__search && document.querySelector('.segmented') === window.__head));
+  assert.equal(await page.getAttribute('[data-filter="audio"]', 'aria-pressed'), 'true');
+  assert.equal(await page.textContent('#count'), 'Audio · 0');
+  await page.click('[data-filter="all"]');
+  await page.fill('#search', '');
+  assert.equal(await page.textContent('#count'), 'Visi avoti · 2');
   await context.close();
 });
 

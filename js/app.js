@@ -1,6 +1,7 @@
 // App shell: hash router, service worker + update notice, mini player.
-// Routes:  #/library   #/book/<id>[?at=<cfi>]   #/audio/<id>[?at=<file>:<sec>]   #/notes/<id>   #/settings
-import { $, esc, describeError } from './ui.js';
+// Routes:  #/library   #/book/<id>[?at=<cfi>|?page=<n>]   #/audio/<id>[?at=<file>:<sec>]   #/notes/<id>   #/settings
+//          (+ &l=<place label>&s=<title> on exported links, &draft=<key> to reopen an unfinished note)
+import { $, esc, describeError, fmtTime } from './ui.js';
 import { engine } from './audio-engine.js';
 import * as mini from './screens/mini-player.js';
 import { settings } from './db.js';
@@ -49,13 +50,30 @@ async function render() {
     if (e?.name === 'FolioError') console.warn(e.code, e.message); else console.error(e); // expected states only warn
     el.className = 'screen screen-error'; // app colours, not the reader's page
     const d = describeError(e), notes = e.sourceId ? `#/notes/${encodeURIComponent(e.sourceId)}` : null;
+    // a deep link (e.g. from an exported note) to a book that is not in Folio on this device
+    const away = d.code === 'nosource' && (r.name === 'book' || r.name === 'audio') ? linkPlace(r) : null;
+    if (away) Object.assign(d, { title: 'Šīs grāmatas nav šajā ierīcē',
+      text: 'Saite ved uz grāmatu, kas ir Folio citā ierīcē, vai saite atvērta pārlūkā, nevis instalētajā lietotnē (iPhone: atver Folio no sākuma ekrāna un pievieno grāmatu tur).' });
     el.innerHTML = `<div class="empty error-state" id="error-state" role="alert" data-code="${d.code}">
       <div class="empty-icon" aria-hidden="true">!</div><h2>${esc(d.title)}</h2><p>${esc(d.text)}</p>
+      ${away ? `<div class="error-place" id="error-place">${away.title ? `<b>${esc(away.title)}</b>` : ''}<span>${esc(away.place)}</span></div>` : ''}
       <a class="btn primary" href="#/library">Uz bibliotēku</a>${notes ? `<a class="btn" href="${notes}" id="error-notes">Piezīmes</a>` : ''}</div>`;
   }
   if (my === seq) { document.body.dataset.readyHash = location.hash; document.body.dataset.ready = '1'; }
 }
 window.addEventListener('hashchange', render);
+
+/** the place a deep link points to, readable: &l= from the export, else from the link itself; &s= = the title */
+export function linkPlace(r) {
+  const q = r.query, label = q.get('l')?.trim();
+  let place = label || '';
+  if (!place && r.name === 'audio' && q.get('at')) {
+    const [f, t] = q.get('at').split(':');
+    place = `${(+f || 0) + 1}. fails · ${fmtTime(+t || 0)}`;
+  } else if (!place && q.get('page')) place = `lpp. ${parseInt(q.get('page'), 10) || 1}`;
+  else if (!place) place = q.get('at') ? 'vieta grāmatā' : '';
+  return { title: q.get('s')?.trim() || '', place: place || (r.name === 'audio' ? 'audiogrāmata' : 'grāmata') };
+}
 
 // ---------- service worker + "new version" notice ----------
 async function registerSW() {

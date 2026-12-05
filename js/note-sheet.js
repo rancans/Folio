@@ -1,8 +1,9 @@
 // Shared note editing UI (makets/NoteSheet.dc.html): tag chips with "+ cita", and a note sheet for book
 // notes (quote + comment + tags) used by the reader and the notes screen. The audio player has its own sheet
 // (time card, −10 s, preview) and uses tagChips() from here.
-import { $, esc } from './ui.js';
+import { $, esc, confirmSheet } from './ui.js';
 import { settings } from './db.js';
+import * as drafts from './drafts.js';
 
 export const DEFAULT_TAGS = ['ideja', 'citāts', 'darbam'];
 const mic = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>';
@@ -14,8 +15,9 @@ export const knownTags = async () => [...new Set([...DEFAULT_TAGS, ...((await se
 /**
  * Tag chips in `box`: the default + custom tags, toggled by tapping; "+ cita" turns into an input (Enter adds,
  * the tag is remembered in settings `noteTags`). Returns { tags: Set, render(), commitPending() }.
+ * onChange() is called after every toggle or added tag (drafts).
  */
-export function tagChips(box, initial = []) {
+export function tagChips(box, initial = [], onChange = () => {}) {
   const tags = new Set(initial);
   let alive = true;
   async function render() {
@@ -33,7 +35,7 @@ export function tagChips(box, initial = []) {
   }
   box.onclick = e => {
     const c = e.target.closest('[data-tag]');
-    if (c) { const t = c.dataset.tag; tags.has(t) ? tags.delete(t) : tags.add(t); c.setAttribute('aria-pressed', String(tags.has(t))); return; }
+    if (c) { const t = c.dataset.tag; tags.has(t) ? tags.delete(t) : tags.add(t); c.setAttribute('aria-pressed', String(tags.has(t))); onChange(); return; }
     const addBtn = e.target.closest('.tag-add');
     if (!addBtn) return;
     const input = document.createElement('input');
@@ -41,7 +43,7 @@ export function tagChips(box, initial = []) {
     input.setAttribute('aria-label', 'Jauna birka'); input.autocapitalize = 'off';
     addBtn.replaceWith(input); input.focus();
     let done = false;
-    const commit = async () => { if (done) return; done = true; await add(input.value); if (alive) await render(); };
+    const commit = async () => { if (done) return; done = true; await add(input.value); onChange(); if (alive) await render(); };
     input.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); commit(); } if (ev.key === 'Escape') { done = true; render(); } };
     input.onblur = () => commit();
   };
@@ -56,11 +58,23 @@ export function tagChips(box, initial = []) {
   };
 }
 
+/** a "don't lose it" nudge: the sheet shakes instead of closing */
+export function shake(sheet) {
+  sheet.classList.remove('shake'); void sheet.offsetWidth; sheet.classList.add('shake');
+  setTimeout(() => sheet.classList.remove('shake'), 450);
+}
+/** "Atcelt" on a sheet with text: resolves true when the owner discards it */
+export const confirmDiscard = async () => (await confirmSheet({ title: 'Atmest piezīmi?', text: 'Ierakstītais teksts un birkas pazudīs.', confirm: 'Atmest', cancel: 'Turpināt rakstīt', danger: true })).ok;
+
 /**
  * Book note sheet: quote (read only), comment, tags; "Dzēst piezīmi" when editing an existing note.
  * Resolves { comment, tags } on save, { delete: true } on delete, null on cancel.
+ * draft: {key, …fields} keeps what is typed (js/drafts.js) until it is saved or discarded; baseline = the content
+ * before any typing (a reopened draft starts from its text but is compared with the original).
+ * While the content differs from the baseline, the backdrop and Esc do not close the sheet and "Atcelt" asks first.
  */
-export function noteSheet({ title = 'Jauna piezīme', quote = '', where = '', comment = '', tags = [], canDelete = false } = {}) {
+export function noteSheet({ title = 'Jauna piezīme', quote = '', where = '', comment = '', tags = [], canDelete = false, draft = null, baseline = null } = {}) {
+  const base = baseline ?? { comment, tags };
   const back = document.createElement('div'); back.className = 'sheet-backdrop open'; back.id = 'note-backdrop';
   const sheet = document.createElement('div'); sheet.className = 'sheet note-sheet book-note'; sheet.id = 'book-note-sheet';
   sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', title);
@@ -75,26 +89,44 @@ export function noteSheet({ title = 'Jauna piezīme', quote = '', where = '', co
   document.body.append(back, sheet);
   const ta = $('#bn-text', sheet);
   ta.value = comment;
-  const chips = tagChips($('#bn-tags', sheet), tags);
+  const dirty = () => ta.value.trim() !== String(base.comment ?? '').trim() || !drafts.sameTags(chips.tags, base.tags ?? []);
+  const keep = () => {
+    if (!draft) return;
+    if (dirty()) drafts.put({ ...draft, comment: ta.value, tags: [...chips.tags], createdAt: draft.createdAt ?? new Date().toISOString() });
+    else drafts.remove(draft.key);
+  };
+  const chips = tagChips($('#bn-tags', sheet), tags, keep);
   chips.render();
+  ta.addEventListener('input', keep);
+  if (draft && dirty()) keep(); // a reopened draft is kept as it is
   requestAnimationFrame(() => sheet.classList.add('open'));
   return new Promise(resolve => {
+    let asking = false;
     const done = v => {
       chips.destroy();
       sheet.classList.remove('open'); back.remove();
       document.activeElement?.blur?.();
       document.removeEventListener('keydown', onKey);
       setTimeout(() => sheet.remove(), 250);
+      if (draft && v !== undefined) drafts.remove(draft.key);
       resolve(v);
     };
-    const onKey = e => { if (e.key === 'Escape') done(null); };
+    // backdrop / Esc: closes only when nothing would be lost
+    const soft = () => { if (asking) return; if (dirty()) shake(sheet); else done(null); };
+    const onKey = e => { if (e.key === 'Escape' && !asking) { e.preventDefault(); soft(); } };
     document.addEventListener('keydown', onKey);
-    $('#bn-cancel', sheet).onclick = () => done(null);
+    $('#bn-cancel', sheet).onclick = async () => {
+      if (!dirty()) { done(null); return; }
+      asking = true;
+      const ok = await confirmDiscard();
+      asking = false;
+      if (ok) done(null); else ta.focus();
+    };
     $('#bn-save', sheet).onclick = async () => { await chips.commitPending(); done({ comment: ta.value.trim(), tags: [...chips.tags] }); };
     if (canDelete) $('#bn-delete', sheet).onclick = () => done({ delete: true });
     let downOnBack = false;
     back.onpointerdown = () => { downOnBack = true; };
-    back.onclick = () => { if (downOnBack) done(null); downOnBack = false; };
+    back.onclick = () => { if (downOnBack) soft(); downOnBack = false; };
   });
 }
 

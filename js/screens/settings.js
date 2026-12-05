@@ -45,12 +45,12 @@ export async function mount(el) {
     <div class="group">
       <label class="cell"><span>Krātuve (vault)</span><span class="val"><input type="text" id="vault" class="text-input" autocapitalize="off" autocomplete="off"></span></label>
     </div>
-    <p class="group-foot">Mapes: 50_Lasisana/Gramatas, 50_Lasisana/Audiogramatas. “Atvērt Obsidian” izmanto šo krātuves nosaukumu.</p>
+    <p class="group-foot">Mapes: 50_Lasisana/Gramatas, 50_Lasisana/Audiogramatas, 50_Lasisana/PDF, 50_Lasisana/Video. “Atvērt Obsidian” izmanto šo krātuves nosaukumu.</p>
     <div class="section-title">Atskaņošana</div>
     <div class="group">
       <label class="cell"><span>Tālākās vietas slieksnis</span><span class="val"><input type="number" id="furthest" min="5" max="3600" step="5" inputmode="numeric"> s</span></label>
     </div>
-    <p class="group-foot">Ja pārtin atpakaļ vairāk par šo laiku, Folio atcerēsies tālāko noklausīto vietu un piedāvās uz to atgriezties.</p>
+    <p class="group-foot">Tālākā vieta tiek fiksēta, kad no vienas vietas bez pārtīšanas noklausīts vismaz tik ilgi.</p>
     <div class="section-title">Par lietotni</div>
     <div class="group">
       <div class="cell"><span>Versija</span><span class="val" id="version" data-version>${VERSION}</span></div>

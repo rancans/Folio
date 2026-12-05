@@ -441,3 +441,28 @@ body.has-mini .screen-notes .notes-list { padding-bottom: calc(300px + env(safe-
 .error-state .btn { min-height: 50px; padding: 0 24px; border-radius: 14px; }
 .search label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; } /* the input itself draws no ring */
 .segmented.seg2 { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ---------- 0.7.0: toast action, unexported notes, drafts, link to a book on another device ---------- */
+.toast { width: max-content; }
+.toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 14px; }
+.toast-text { flex: 1; min-width: 0; }
+.toast-action { min-height: 44px; min-width: 44px; padding: 0 10px; background: transparent; border: 0; color: #64D2FF; font: inherit; font-weight: 600; cursor: pointer; }
+.toast-action:focus-visible { outline: 2px solid #64D2FF; outline-offset: -4px; border-radius: 8px; }
+.tile { position: relative; }
+.new-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 6px; border-radius: 10px; background: var(--card); color: var(--text); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.new-badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.tile > .new-badge { position: absolute; top: 6px; right: 6px; z-index: 1; }
+.continue .new-badge { margin-top: 4px; box-shadow: none; background: var(--fill); align-self: flex-start; width: fit-content; }
+.unexported-row { margin: 0 16px 12px; padding: 0 4px 0 14px; display: flex; align-items: center; gap: 8px; background: var(--card); border-radius: 12px; font-size: 14px; min-height: 48px; }
+.unexported-row span { flex: 1; min-width: 0; }
+.unexported-row .link-btn { font-size: 15px; min-height: 44px; }
+.draft-card { margin: 0 16px 12px; padding: 10px 10px 10px 14px; background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-radius: 12px; font-size: 14px; }
+.draft-snip { color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+.draft-actions { display: flex; gap: 8px; margin-top: 8px; }
+.draft-actions .btn { min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: 15px; }
+.draft-actions .btn:not(.primary) { background: var(--card); color: var(--accent-text); }
+.error-place { display: flex; flex-direction: column; gap: 2px; margin: 0 0 16px; padding: 10px 14px; background: var(--card); border-radius: 12px; font-size: 15px; }
+.error-place span { color: var(--muted); font-variant-numeric: tabular-nums; }
+@keyframes folio-shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.sheet.open.shake { animation: folio-shake .4s ease; }
+@media (prefers-reduced-motion: reduce) { .sheet.open.shake { animation: none; } }

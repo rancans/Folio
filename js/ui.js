@@ -23,13 +23,52 @@ export function fmtBytes(n) {
   return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
 }
 
-let toastTimer;
-export function toast(msg, ms = 2200) {
+// Toasts queue (0.7.0): each one stays ≥ 2.2 s, at most 3 wait; the same text is not queued twice.
+// toast(msg, ms) or toast(msg, {ms, action: {label, run}}) – an action toast (e.g. "Atsaukt") stays 5 s.
+const TOAST_MIN = 2200, TOAST_QUEUE = 3;
+const toastQ = [];
+let toastNow = null, toastTimer = null;
+function toastEl() {
   let el = $('.toast');
-  if (!el) { el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite'); document.body.append(el); }
-  el.textContent = msg; el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+  if (!el) {
+    el = document.createElement('div'); el.className = 'toast'; el.hidden = true;
+    el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+    document.body.append(el);
+  }
+  return el;
+}
+function toastNext() {
+  clearTimeout(toastTimer); toastTimer = null;
+  const el = toastEl();
+  toastNow = toastQ.shift() ?? null;
+  if (!toastNow) { el.hidden = true; el.replaceChildren(); return; }
+  const t = toastNow;
+  const text = document.createElement('span'); text.className = 'toast-text'; text.textContent = t.msg;
+  el.replaceChildren(text);
+  el.classList.toggle('has-action', !!t.action);
+  if (t.action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast-action'; b.textContent = t.action.label;
+    b.onclick = () => { if (toastNow !== t) return; toastNext(); try { t.action.run(); } catch (e) { console.warn(e); } };
+    el.append(b);
+  }
+  el.hidden = false;
+  toastTimer = setTimeout(toastNext, t.ms);
+}
+export function toast(msg, opts = {}) {
+  if (typeof opts === 'number') opts = { ms: opts };
+  const action = opts.action ?? null;
+  const t = { msg, action, ms: Math.max(TOAST_MIN, opts.ms ?? (action ? 5000 : TOAST_MIN)) };
+  if (!action && (toastNow?.msg === msg && !toastNow.action || toastQ.some(x => x.msg === msg && !x.action))) return t;
+  toastQ.push(t);
+  while (toastQ.length > TOAST_QUEUE) { const i = toastQ.findIndex(x => !x.action); toastQ.splice(i < 0 ? 0 : i, 1); } // the oldest plain one goes
+  if (!toastNow) toastNext();
+  return t;
+}
+/** hide a toast now (or drop it from the queue) */
+export function dismissToast(t) {
+  if (toastNow === t) toastNext();
+  else { const i = toastQ.indexOf(t); if (i >= 0) toastQ.splice(i, 1); }
 }
 
 // ---------- errors the owner can act on (phase 6) ----------
@@ -69,17 +108,17 @@ export function isStandalone() {
 }
 
 /**
- * Confirmation sheet. options: {title, text, confirm, danger, check: {label, checked}}
+ * Confirmation sheet. options: {title, text, confirm, cancel, danger, check: {label, checked}}
  * Resolves {ok, checked} (ok=false when cancelled).
  */
-export function confirmSheet({ title, text = '', confirm = 'Labi', danger = false, check = null }) {
+export function confirmSheet({ title, text = '', confirm = 'Labi', cancel = 'Atcelt', danger = false, check = null }) {
   const back = document.createElement('div'); back.className = 'sheet-backdrop open';
   const sheet = document.createElement('div'); sheet.className = 'sheet'; sheet.id = 'confirm-sheet';
   sheet.setAttribute('role', 'alertdialog'); sheet.setAttribute('aria-label', title);
   sheet.innerHTML = `<div class="grab"></div><h3>${esc(title)}</h3>${text ? `<p class="muted">${esc(text)}</p>` : ''}
     ${check ? `<label class="check-row"><input type="checkbox" id="confirm-check" ${check.checked ? 'checked' : ''}><span>${esc(check.label)}</span></label>` : ''}
     <div class="sheet-actions"><button type="button" class="${danger ? 'danger-fill' : 'primary'}" id="confirm-ok">${esc(confirm)}</button>
-    <button type="button" id="confirm-cancel">Atcelt</button></div>`;
+    <button type="button" id="confirm-cancel">${esc(cancel)}</button></div>`;
   document.body.append(back, sheet);
   requestAnimationFrame(() => sheet.classList.add('open'));
   return new Promise(resolve => {

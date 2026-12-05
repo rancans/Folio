@@ -240,6 +240,12 @@ export function setSleep(opt) {
   else if (opt > 0) state.sleep = { mode: 'min', minutes: opt, until: Date.now() + opt * 60_000 };
   emit('sleep');
 }
+/** can the page change the volume? iOS keeps audio.volume at 1 (only the hardware buttons change it) */
+let volumeOk = null;
+export function canFade() {
+  if (volumeOk == null) { try { const t = document.createElement('audio'); t.volume = 0.5; volumeOk = Math.abs(t.volume - 0.5) < 0.01; } catch { volumeOk = false; } }
+  return volumeOk;
+}
 function cancelSleep(notify = true) { state.sleep = null; audio.volume = 1; if (notify) emit('sleep'); }
 export { cancelSleep };
 /** seconds left on the sleep timer (null when off) */

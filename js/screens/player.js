@@ -3,7 +3,8 @@ import { $, esc, fmtTime, toast, icon } from '../ui.js';
 import { annotations, settings } from '../db.js';
 import * as E from '../audio-engine.js';
 import { showJump } from '../furthest.js';
-import { tagChips, dictationHint } from '../note-sheet.js';
+import { tagChips, dictationHint, shake, confirmDiscard } from '../note-sheet.js';
+import * as drafts from '../drafts.js';
 import { coverColor } from './mini-player.js';
 
 const { engine } = E;
@@ -11,6 +12,8 @@ const rateText = r => `${(Math.round(r * 100) / 100).toFixed(2).replace(/0$/, ''
 const hms = s => fmtTime(s);
 const short = s => fmtTime(s).replace(/^00:/, '');
 const SLEEP_OPTIONS = [[0, 'Izslēgts'], [15, '15 min'], [30, '30 min'], [45, '45 min'], [60, '60 min'], ['chapter', 'Līdz nodaļas beigām']];
+// the fade is only promised where the page can change the volume (not on iOS)
+const SLEEP_FOOT = () => `${E.canFade() ? 'Pēdējās 10 sekundes skaņa pakāpeniski apklust.' : 'Atskaņošana apstāsies bez pakāpeniskas apklušanas.'} Pauze taimeri neatceļ.`;
 const clock = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 const check = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
 
@@ -70,7 +73,7 @@ export async function mount(el, route) {
     <div id="sleep-sheet" class="sheet" role="dialog" aria-label="Miega taimeris">
       <div class="grab"></div><div class="sheet-head"><span></span><h3>Miega taimeris</h3><button type="button" class="link-btn" data-close>Aizvērt</button></div>
       <ul class="list option-list" id="sleep-list">${SLEEP_OPTIONS.map(([v, t]) => `<li><button type="button" data-sleep="${v}"><span>${t}</span><i>${check}</i></button></li>`).join('')}</ul>
-      <p class="sheet-foot" id="sleep-foot">Pēdējās 10 sekundes skaņa pakāpeniski apklust. Pauze taimeri neatceļ.</p>
+      <p class="sheet-foot" id="sleep-foot">${SLEEP_FOOT()}</p>
     </div>
 
     <div id="note-sheet" class="sheet note-sheet" role="dialog" aria-label="Jauna piezīme">
@@ -168,7 +171,9 @@ export async function mount(el, route) {
     if (was.id === 'note-sheet') closeNote();
     document.activeElement?.blur?.();
   }
-  back.onclick = () => hide();
+  // the note sheet with text or tags does not close on a stray tap (drafts, 0.7.0)
+  const softHide = () => { if (openSheet?.id === 'note-sheet' && noteDirty()) shake(openSheet); else hide(); };
+  back.onclick = softHide;
   for (const b of el.querySelectorAll('[data-close]')) b.onclick = () => hide();
 
   // chapters
@@ -199,8 +204,7 @@ export async function mount(el, route) {
     const cur = !st.sleep ? '0' : st.sleep.mode === 'chapter' ? 'chapter' : String(st.sleep.minutes);
     for (const b of el.querySelectorAll('[data-sleep]')) b.setAttribute('aria-pressed', String(b.dataset.sleep === cur));
     const left = E.sleepLeft();
-    $('#sleep-foot', el).textContent = st.sleep && left != null ? `Apturēs pēc ${short(left)}. Pēdējās 10 sekundes skaņa pakāpeniski apklust. Pauze taimeri neatceļ.`
-      : 'Pēdējās 10 sekundes skaņa pakāpeniski apklust. Pauze taimeri neatceļ.';
+    $('#sleep-foot', el).textContent = (st.sleep && left != null ? `Apturēs pēc ${short(left)}. ` : '') + SLEEP_FOOT();
   }
   $('#sleep', el).onclick = () => { renderSleepSheet(); show('#sleep-sheet'); };
   $('#sleep-list', el).onclick = e => {
@@ -213,23 +217,37 @@ export async function mount(el, route) {
   };
 
   // note sheet
-  let note = null; // {abs, origAbs, wasPlaying, chips}
+  let note = null; // {abs, origAbs, wasPlaying, chips, createdAt}
+  const noteText = () => $('#note-text', el);
+  const noteDirty = () => !!note && (noteText().value.trim() !== '' || note.chips.tags.size > 0);
+  // keep what is typed as a draft (one pending new note per book): text, tags and the captured time
+  function keepDraft() {
+    if (!note) return;
+    if (!noteDirty()) { drafts.remove(src.id); return; }
+    const ci = E.chapterIndex(note.abs);
+    drafts.put({ key: src.id, sourceId: src.id, sourceKind: 'audiobook', sourceTitle: src.title, kind: 'new', what: 'audio', origin: 'player',
+      pos: E.fromAbs(note.abs), atPos: E.fromAbs(note.origAbs), abs: note.abs, absAtOpen: note.origAbs, chapter: st.chapters[ci]?.title ?? '',
+      quote: '', comment: noteText().value, tags: [...note.chips.tags], createdAt: note.createdAt });
+  }
   function renderNoteTime() {
     $('#note-time', el).textContent = hms(note.abs);
     const ci = E.chapterIndex(note.abs);
     $('#note-where', el).textContent = `${st.chapters.length > 1 ? `${ci + 1}. nodaļa · ` : ''}${note.previewing ? 'klausās pēdējās 10 s' : 'atskaņošana apturēta'}`;
     $('#note-preview', el).innerHTML = note.previewing ? icon.pause : icon.play;
   }
-  async function openNote() {
+  /** open the note sheet; with a draft: its text, tags and captured time, and no playback afterwards */
+  async function openNote(draft = null) {
     if (openSheet?.id === 'note-sheet') return;
-    const wasPlaying = !a.paused;
+    if (!draft) draft = await drafts.get(src.id); // a pending note of this book is continued, not lost
+    const wasPlaying = !draft && !a.paused;
     E.pause();
-    const abs = E.absNow();
-    note = { abs, origAbs: abs, wasPlaying, chips: tagChips($('#note-tags', el)), previewing: false };
-    $('#note-text', el).value = '';
+    const abs = draft?.abs ?? E.absNow();
+    note = { abs, origAbs: draft?.absAtOpen ?? abs, wasPlaying, previewing: false, createdAt: draft?.createdAt ?? new Date().toISOString() };
+    note.chips = tagChips($('#note-tags', el), draft?.tags ?? [], keepDraft);
+    noteText().value = draft?.comment ?? '';
     renderNoteTime(); await note.chips.render();
     show('#note-sheet');
-    setTimeout(() => $('#note-text', el).focus(), 250);
+    setTimeout(() => noteText().focus(), 250);
   }
   function closeNote() {
     if (!note) return;
@@ -239,9 +257,14 @@ export async function mount(el, route) {
     if (Math.abs(E.absNow() - n.origAbs) > 0.3) E.seekAbs(n.origAbs); // the preview moved the playhead
     if (n.wasPlaying) setTimeout(() => E.play(), 50);
   }
-  $('#note', el).onclick = openNote;
-  $('#note-cancel', el).onclick = () => hide();
-  $('#note-minus10', el).onclick = () => { note.abs = Math.max(0, note.abs - 10); renderNoteTime(); };
+  $('#note', el).onclick = () => openNote();
+  noteText().addEventListener('input', keepDraft);
+  $('#note-cancel', el).onclick = async () => {
+    if (noteDirty() && !(await confirmDiscard())) { noteText().focus(); return; }
+    drafts.remove(src.id);
+    hide();
+  };
+  $('#note-minus10', el).onclick = () => { note.abs = Math.max(0, note.abs - 10); renderNoteTime(); keepDraft(); };
   $('#note-preview', el).onclick = async () => {
     if (note.previewing) { E.stopPreview(); note.previewing = false; renderNoteTime(); return; }
     note.previewing = true; renderNoteTime();
@@ -252,7 +275,8 @@ export async function mount(el, route) {
     await note.chips.commitPending();
     const pos = E.fromAbs(note.abs);
     const ci = E.chapterIndex(note.abs);
-    notes.push(await annotations.add({ sourceId: src.id, type: 'note', pos, comment: $('#note-text', el).value.trim(), tags: [...note.chips.tags], chapter: st.chapters[ci]?.title ?? '' }));
+    notes.push(await annotations.add({ sourceId: src.id, type: 'note', pos, comment: noteText().value.trim(), tags: [...note.chips.tags], chapter: st.chapters[ci]?.title ?? '' }));
+    await drafts.remove(src.id);
     notes.sort((x, y) => E.toAbs(x.pos) - E.toAbs(y.pos));
     hide();
     toast('Piezīme saglabāta');
@@ -261,7 +285,7 @@ export async function mount(el, route) {
 
   // keyboard (iPad/Mac/PC): space = play/pause, ← 15 s back, → 30 s forward, N = new note, Esc closes a sheet
   const onKey = e => {
-    if (e.key === 'Escape' && openSheet) { hide(); return; }
+    if (e.key === 'Escape' && openSheet) { softHide(); return; }
     if (e.target.closest?.('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
     if (openSheet || document.querySelector('#confirm-sheet.open, #action-sheet.open')) return;
     if (e.target.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return; // a focused control handles it
@@ -281,5 +305,11 @@ export async function mount(el, route) {
   ];
   renderStatic(); renderState(); renderTime();
   window.folioPlayer = { openNote, hide };
+  // an unfinished note of this book: reopen it (from the library card) or offer it
+  const pendingDraft = await drafts.get(src.id);
+  if (pendingDraft) {
+    if (route.query?.get('draft') === pendingDraft.key) openNote(pendingDraft);
+    else toast(`Nepabeigta piezīme · ${drafts.placeLabel(pendingDraft)}`, { ms: 8000, action: { label: 'Turpināt', run: () => openNote(pendingDraft) } });
+  }
   return () => { document.removeEventListener('keydown', onKey); if (note) closeNote(); offs.forEach(f => f()); };
 }

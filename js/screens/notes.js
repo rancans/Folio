@@ -9,6 +9,7 @@ import { noteSheet, actionSheet } from '../note-sheet.js';
 import { routeFor, placeHref, pdfOrder } from './library.js';
 import { confirmSheet, copyText } from '../ui.js';
 import * as X from '../export.js';
+import * as drafts from '../drafts.js';
 
 const exportIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"/></svg>';
 const LONG_PRESS_MS = 500;
@@ -36,7 +37,13 @@ export async function mount(el, route) {
   const chapterIdx = abs => { let i = 0; chapters.forEach((c, k) => { if (c.abs <= abs + 0.001) i = k; }); return i; };
   const back = src.removedAt ? ['#/library', 'Bibliotēka'] : [routeFor(src), audio ? 'Atskaņotājs' : 'Lasītājs'];
   let sort = (await settings.get('notesSort')) || 'place';
-  let list = [];
+  let list = [], withDeleted = [];
+  // export bar: how many notes are not in Obsidian yet (0.7.0), and when it was last exported
+  const exportNote = () => {
+    const n = X.unexported(src, withDeleted);
+    const last = src.lastExportedAt ? `Eksportēts: ${when(src.lastExportedAt)}` : 'Vēl nav eksportēts';
+    return n ? `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'neeksportēta piezīme' : 'neeksportētas piezīmes'} · ${last}` : last;
+  };
 
   const byPlace = (a, b) => {
     if (audio) return absOf(a) - absOf(b);
@@ -67,7 +74,8 @@ export async function mount(el, route) {
   }
 
   async function render() {
-    list = await annotations.bySource(src.id);
+    withDeleted = await annotations.bySource(src.id, { deleted: true });
+    list = withDeleted.filter(n => !n.deleted);
     const sorted = sort === 'time' ? [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : [...list].sort(byPlace);
     let html = '';
     if (sort === 'place') {
@@ -91,7 +99,7 @@ export async function mount(el, route) {
         <div class="export-actions"><button type="button" class="link-btn" id="export-json">JSON</button>
           <button type="button" class="link-btn" id="export-obsidian">Atvērt Obsidian</button>
           <button type="button" class="link-btn" id="export-copy">Kopēt</button></div>
-        <div class="export-note" id="export-note">${src.lastExportedAt ? `Eksportēts: ${when(src.lastExportedAt)}` : 'Vēl nav eksportēts'}</div>
+        <div class="export-note" id="export-note">${exportNote()}</div>
       </div>`;
     $('#sort-btn', el).onclick = async () => {
       const v = await actionSheet({ title: 'Kārtot', actions: [{ label: `Pēc vietas${sort === 'place' ? ' ✓' : ''}`, value: 'place' }, { label: `Pēc laika${sort === 'time' ? ' ✓' : ''}`, value: 'time' }] });
@@ -111,7 +119,7 @@ export async function mount(el, route) {
   async function recordExport() {
     const at = new Date().toISOString(), path = X.obsidianPath(src);
     Object.assign(src, await sources.update(src.id, s => { s.obsidianPath = path; s.lastExportedAt = at; }));
-    const n = $('#export-note', el); if (n) n.textContent = `Eksportēts: ${when(at)}`;
+    const n = $('#export-note', el); if (n) n.textContent = exportNote();
   }
   async function exportMd() {
     const r = await X.shareOrDownload(X.fileName(src), await markdown(), 'text/markdown');
@@ -136,20 +144,35 @@ export async function mount(el, route) {
   }
   el.folioExport = { markdown, openObsidian }; // tests
 
+  /** edit a note in the sheet; d = a draft of this edit (reopened) */
+  async function edit(n, d = null) {
+    const draft = d ?? { key: n.id, sourceId: src.id, sourceKind: src.kind, sourceTitle: src.title, kind: 'edit', what: 'edit', origin: 'notes',
+      noteId: n.id, pos: n.pos, quote: n.quote ?? '', chapter: n.chapter ?? '', page: n.page ?? null, fraction: n.fraction ?? null, abs: audio ? absOf(n) : undefined };
+    const r = await noteSheet({ title: 'Rediģēt piezīmi', quote: audio ? '' : n.quote, where: audio ? where(n) : '', comment: d?.comment ?? n.comment, tags: d?.tags ?? n.tags ?? [],
+      baseline: { comment: n.comment, tags: n.tags ?? [] }, draft });
+    if (!r) return;
+    await annotations.update(n.id, { comment: r.comment, tags: r.tags, ...(audio ? {} : { type: r.comment || r.tags.length ? 'note' : 'highlight' }) });
+    toast('Piezīme saglabāta');
+    render();
+  }
   async function actions(id) {
     const n = list.find(x => x.id === id); if (!n) return;
     const v = await actionSheet({ actions: [{ label: 'Rediģēt', value: 'edit' }, { label: 'Dzēst', value: 'delete', danger: true }] });
-    if (v === 'edit') {
-      const r = await noteSheet({ title: 'Rediģēt piezīmi', quote: audio ? '' : n.quote, where: audio ? where(n) : '', comment: n.comment, tags: n.tags ?? [] });
-      if (!r) return;
-      await annotations.update(n.id, { comment: r.comment, tags: r.tags, ...(audio ? {} : { type: r.comment || r.tags.length ? 'note' : 'highlight' }) });
-      toast('Piezīme saglabāta');
-      render();
-    } else if (v === 'delete') {
+    if (v === 'edit') await edit(n);
+    else if (v === 'delete') {
       await annotations.remove(n.id); // soft delete
-      toast('Piezīme izdzēsta');
+      toast('Piezīme izdzēsta', { action: { label: 'Atsaukt', run: async () => { await annotations.restore(n.id); toast('Piezīme atjaunota'); if (el.isConnected) render(); } } });
       render();
     }
+  }
+  /** an unfinished note of this book: edits made here reopen here; new notes go to the player/reader */
+  async function resumeDraft(d) {
+    if (d.kind === 'edit') {
+      const n = list.find(x => x.id === d.noteId);
+      if (!n) { await drafts.remove(d.key); toast('Šī piezīme vairs nav – melnraksts atmests'); return; }
+      return edit(n, d);
+    }
+    if (!src.removedAt) location.hash = drafts.hrefFor(d);
   }
   el.folioNoteActions = actions; // tests
 
@@ -188,4 +211,9 @@ export async function mount(el, route) {
   }
 
   await render();
+  const pending = await drafts.forSource(src.id);
+  const want = pending.find(d => d.key === route.query?.get('draft'));
+  if (want) resumeDraft(want);
+  else if (pending.length && (pending[0].kind === 'edit' || !src.removedAt))
+    toast(`Nepabeigta piezīme · ${drafts.placeLabel(pending[0])}`, { ms: 8000, action: { label: 'Turpināt', run: () => resumeDraft(pending[0]) } });
 }

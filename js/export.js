@@ -46,10 +46,26 @@ export function progressOf(src, files = []) {
 /** app base URL (works wherever the app is hosted) */
 export const appBase = () => location.origin + location.pathname;
 const enc = s => encodeURIComponent(s).replace(/[()!*']/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-export function deepLink(src, n, base) {
-  if (src.kind === 'audiobook') return `${base}#/audio/${enc(src.id)}?at=${n.pos.file}:${(+n.pos.t).toFixed(2)}`;
-  if (src.kind === 'pdf') return `${base}#/book/${enc(src.id)}?page=${n.pos?.page ?? n.page ?? 1}`;
-  return `${base}#/book/${enc(src.id)}?at=${enc(n.pos)}`;
+/**
+ * The app link to a note's place. &l= (readable place, e.g. 01:23:45 or lpp. 12) and &s= (title) only serve a
+ * device without this book: its error screen says what the link pointed to; the app ignores them otherwise.
+ */
+export function deepLink(src, n, base, label = '') {
+  const extra = `${label ? `&l=${enc(label)}` : ''}&s=${enc(src.title ?? '')}`;
+  if (src.kind === 'audiobook') return `${base}#/audio/${enc(src.id)}?at=${n.pos.file}:${(+n.pos.t).toFixed(2)}${extra}`;
+  if (src.kind === 'pdf') return `${base}#/book/${enc(src.id)}?page=${n.pos?.page ?? n.page ?? 1}${extra}`;
+  return `${base}#/book/${enc(src.id)}?at=${enc(n.pos)}${extra}`;
+}
+
+// ---------- not yet exported (0.7.0) ----------
+/**
+ * How many of a source's notes changed since its last export: live notes updated after lastExportedAt, plus notes
+ * deleted after it that had been exported. Without lastExportedAt: every live note.
+ */
+export function unexported(src, notes) {
+  const at = src.lastExportedAt;
+  if (!at) return notes.filter(n => !n.deleted).length;
+  return notes.filter(n => (n.updatedAt ?? n.createdAt ?? '') > at && (!n.deleted || (n.createdAt ?? '') <= at)).length;
 }
 
 // ---------- block ids: ^f-xxxx (first hex of the id after its 'a-' prefix), unique within the file ----------
@@ -121,7 +137,7 @@ export function toMarkdown({ src, notes, files = [], base, now = new Date() }) {
       const bid = `^${ids.get(n.id)}`, tags = tagLine(n.tags);
       const comment = String(n.comment ?? '').trim().split(/\r?\n/).map(safeLine);
       const hasComment = comment.join('').trim() !== '';
-      out.push('', `### [${label}](${deepLink(src, n, base)})`);
+      out.push('', `### [${label}](${deepLink(src, n, base, label)})`);
       if (src.kind === 'audiobook') {
         if (hasComment) { comment[0] = `Komentārs: ${comment[0]}`; out.push(...comment); }
         out.push([tags, bid].filter(Boolean).join(' '));

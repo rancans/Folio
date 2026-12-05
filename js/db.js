@@ -154,6 +154,15 @@ export const annotations = {
   put: a => tx('annotations', 'readwrite', s => s.annotations.put(a)),
   /** soft delete (kept for sync/export history); purge() removes for real */
   remove: id => annotations.update(id, { deleted: true }),
+  /** undo a soft delete (0.7.0 "Atsaukt") */
+  restore: id => tx('annotations', 'readwrite', async s => {
+    const cur = await wrap(s.annotations.get(id));
+    if (!cur) return null;
+    const next = { ...cur, updatedAt: now() };
+    delete next.deleted;
+    s.annotations.put(next);
+    return next;
+  }),
   purge: id => tx('annotations', 'readwrite', s => s.annotations.delete(id)),
   async bySource(sourceId, { deleted = false } = {}) {
     const list = await tx('annotations', 'readonly', s => s.annotations.index('sourceId').getAll(sourceId));
@@ -174,6 +183,7 @@ export const DEFAULTS = {
   backupBannerUntil: null,  // phase 5: reminder dismissed until (ISO)
   audioRate: 1,
   appTheme: 'auto',         // phase 6: 'auto' (system) | 'light' | 'dark' – the app; the book page has readerTheme
+  // noteDrafts: {[key]: draft} – 0.7.0, unsaved note sheets (js/drafts.js); this device only, not in backups
 };
 export const settings = {
   async get(key) {

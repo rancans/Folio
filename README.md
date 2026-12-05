@@ -1,4 +1,4 @@
-# Folio · fāze 6b
+# Folio · 0.7.0
 
 Personīga lasīšanas un klausīšanās lietotne iPhone tālrunim (PWA, instalē caur Safari → “Pievienot sākuma ekrānam”). Bez būvēšanas rīkiem: tīrs HTML/CSS/JS (ES moduļi), bibliotēkas ir `vendor/`, izpildes laikā nav ārēju pieprasījumu, darbojas bezsaistē.
 
@@ -25,6 +25,7 @@ Jaunai versijai: nomaini `VERSION` gan `sw.js`, gan `js/version.js` (tests pārb
 - `js/furthest.js` – “tālākās vietas” noteikums: vieta kļūst par tālāko tikai pēc ≥ 60 s (iestatījums `furthestThresholdSec`) nepārtrauktas klausīšanās; pārlēcieni, nodaļu maiņa un ātruma maiņa sāk skaitīšanu no jauna, bet tālāko vietu nekustina. Laiks skaitīts audio sekundēs (60 s pie 2× = 30 s pulksteņa laika); pauze skaitīšanu nepārtrauc.
 - `js/screens/` – bibliotēka, lasītājs (makets Reader: nolaižamā josla ar “Aa”, Saturs ar “Pāriet uz lapu”, statuss apakšā, iezīmējuma poga “Izcelt | Piezīme”), atskaņotājs, piezīmes (makets Notes), iestatījumi, mini atskaņotājs.
 - `js/note-sheet.js` – kopīgās piezīmes lapas daļas: birkas (#ideja #citāts #darbam + “+ cita”), grāmatas piezīmes lapa (citāts, komentārs, birkas, dzēst), darbību lapa.
+- `js/drafts.js` – nepabeigtu piezīmju melnraksti (iestatījumos `noteDrafts`, tikai šajā ierīcē, rezerves kopijā nenonāk): saglabāti ≤ 300 ms pēc rakstīšanas un, lietotni paslēpjot/aizverot; atslēga = grāmata (jauna audio piezīme), grāmata + vieta (jauna grāmatas piezīme) vai piezīmes id (labošana).
 - `js/export.js` – vienas grāmatas piezīmju eksports: Obsidian Markdown (`Autors – Nosaukums.md` mapē `50_Lasisana/…`, frontmatter, nodaļas, saites atpakaļ uz vietu, bloku id `^f-xxxx`), JSON, `obsidian://new` saite, kopīgošana (iOS kopīgošanas lapa) vai lejupielāde.
 - `js/backup.js` – pilna rezerves kopija (viens JSON: avoti bez failiem, visas piezīmes arī dzēstās, iestatījumi), imports ar apvienošanu (jaunākā versija uzvar, atkārtots imports neko nemaina), “trūkst faila” ieraksti un to piesaiste, kad grāmatu pievieno vēlreiz, atgādinājuma loģika.
 - `js/theme.js` – lietotnes tēma Auto/Gaiša/Tumša (`<html data-theme>`, statusa joslas krāsa `theme-color`; izvēle arī `localStorage`, lai pirmais kadrs jau ir pareizā krāsā).
@@ -44,7 +45,26 @@ Dizains: `makets/project` (apstiprināts). Gaišais un tumšais režīms pēc si
 - **Dzēst**: ilgi turi vāku (datorā – labā poga) → “Dzēst”. Piezīmes paliek, ja vien neatzīmē “Dzēst arī piezīmes”.
 - **Meklēt/filtrēt**: meklē nosaukumos un autoros, kā arī piezīmēs (komentārs, citāts, `#birka`) – bez garumzīmēm un reģistra; sadaļa “Piezīmes” ved uz vietu grāmatā vai atskaņotājā. Visi/Grāmatas/Audio/Video.
 - **Eksports**: piezīmju ekrāns → “Eksportēt uz Obsidian” (kopīgošanas lapa → “Saglabāt failos”), “JSON”, “Atvērt Obsidian” (krātuves nosaukums iestatījumos, noklusēti `Max`; ja saite > 60 KB – piedāvā kopīgot failu), “Kopēt”.
-- **Rezerves kopija**: Iestatījumi → “Eksportēt visu” / “Importēt rezervi”. Failu baiti kopijā nav – trūkstošās grāmatas redzamas kā “Trūkst fails: …”, piezīmes saglabātas un pievienojas, kad grāmatu (ar to pašu nosaukumu un autoru) pievieno vēlreiz. Bibliotēkā atgādinājums, ja kopija ≥ 14 dienas veca un piezīmes mainījušās (✕ paslēpj uz 3 dienām).
+- **Rezerves kopija**: Iestatījumi → “Eksportēt visu” / “Importēt rezervi”. Failu baiti kopijā nav – trūkstošās grāmatas redzamas kā “Trūkst fails: …”, piezīmes saglabātas un pievienojas, kad grāmatu (ar to pašu nosaukumu un autoru) pievieno vēlreiz. Bibliotēkā atgādinājums, ja kopš kopijas piezīmes mainījušās un ir pagājušas ≥ 7 dienas vai mainītas ≥ 10 piezīmes (✕ paslēpj uz 3 dienām).
+
+## 0.7.0 (audita labojumi)
+
+- **Piezīmju melnraksti**: ierakstītais teksts, birkas un (audio) uztvertais laiks pēc −10 s tiek glabāti, līdz piezīmi saglabā vai atmet. Pieskāriens fonam vai Esc, kamēr ir teksts, lapu neaizver (tā pakustas); “Atcelt” ar tekstu jautā “Atmest piezīmi?” (Atmest / Turpināt rakstīt). Ja lietotne tika aizvērta, bibliotēkā kartīte “Nepabeigta piezīme · grāmata · vieta” → “Turpināt” (atver vietu un lapu; EPUB citāts no saglabātā CFI, atskaņošana netiek palaista) vai “Atmest”; atverot to pašu grāmatu – paziņojums ar “Turpināt”.
+- **Neeksportētās piezīmes**: uz vāka un “Turpināt” kartītē “N jaunas”; piezīmju ekrānā “N neeksportētas piezīmes”. Bibliotēkā rinda “N piezīmes nav eksportētas · Eksportēt visu jauno” – visi faili vienā kopīgošanas lapā (ja kopīgot failus nevar – lejupielādes pa vienam); atcelšana neko neatzīmē.
+- **Saites no eksporta** satur arī `&l=<vieta>&s=<nosaukums>`: ierīcē bez šīs grāmatas (vai pārlūkā, nevis instalētajā lietotnē) ekrāns “Šīs grāmatas nav šajā ierīcē” parāda grāmatu un vietu.
+- EPUB lasītāja joslā zīmulis “Piezīme lapai”; izdzēstu piezīmi 5 s var “Atsaukt”; paziņojumi rindā (katrs ≥ 2,2 s); neatbalstīti faili – kartītē, nevis paziņojumā; miega taimeris iPhone nesola pakāpenisku apklušanu (skaļumu tur maina tikai pogas); meklēšana vairs nepārzīmē meklēšanas lauku.
+
+### 10 minūšu pārbaude iPhone (0.7.0)
+
+1. [ ] Iestatījumi: “Pastāvīga krātuve” = Jā, “Režīms” = instalēta lietotne.
+2. [ ] Audio piezīme: tastatūra neaizsedz komentāra lauku un “Saglabāt”.
+3. [ ] Bloķē ekrānu uz 2 min – atskaņošana turpinās un pāriet uz nākamo failu.
+4. [ ] EPUB: iezīmē teikumu → “Piezīme” poga parādās zem iezīmējuma.
+5. [ ] Pāršķir 20 lapas ar pieskārienu un pavilkšanu.
+6. [ ] Lielākais PDF: pāršķir 20 lappuses.
+7. [ ] Bibliotēka → “Eksportēt visu jauno” → OneDrive; datorā atver Obsidian un pārbaudi failus.
+8. [ ] Telefonā pieskaries saitei eksportētajā failā – pieraksti, kur tā atveras (instalētā lietotne vai Safari).
+9. [ ] Sāc piezīmi, ieraksti tekstu, pārslēdzies uz citu lietotni uz minūti / aizver Folio piespiedu kārtā, atver vēlreiz → “Nepabeigta piezīme” → “Turpināt” atjauno tekstu.
 
 ## Fāze 1 – pārbaude iPhone
 

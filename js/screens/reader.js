@@ -2,7 +2,7 @@
 // PDFs via pdf-book.js (pdf.js): same shell, Aa = zoom (Visa lapa / Pēc platuma), the app theme around the page.
 // Pull-down drawer bar (grabber at the top), "Aa" sheet (size, theme, line spacing, margins, page scans),
 // Saturs sheet (chapters + go to page), bottom status, selection pill (Izcelt | Piezīme) below the selection,
-// tap on a highlight opens its note.
+// tap on a highlight opens its note; "Piezīme lapai" pencil; unfinished notes are kept as drafts (js/drafts.js).
 // epub-foliate.js exports open(container, file, opts) -> engine with:
 //   next(), prev(), goTo(cfi|href), goToFraction(f), toc, pageList, setFontSize(pct), setLineHeight(x),
 //   setTheme(name), setMargin(gap), addHighlight(cfi), removeHighlight(cfi), clearSelection(), setHideScans(on)
@@ -13,6 +13,7 @@ import { attachGestures } from '../gestures.js';
 import * as foliate from '../epub-foliate.js';
 import { effective as appTheme } from '../theme.js';
 import { noteSheet } from '../note-sheet.js';
+import * as drafts from '../drafts.js';
 
 const listIcon = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>';
 const pencil = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>';
@@ -133,29 +134,48 @@ export async function mount(el, route) {
     await addNote(sel, { type: 'highlight', comment: '', tags: [] });
     toast('Izcelts');
   };
+  // drafts (0.7.0): what is typed in a note sheet survives a reload; key = book|place for a new note, note id for an edit
+  const draftBase = (what, extra) => ({ sourceId: state.bookId, sourceKind: state.isPdf ? 'pdf' : 'ebook', sourceTitle: state.title,
+    what, origin: 'reader', quote: '', chapter: state.location?.chapter || '', page: notePage(), fraction: state.location?.fraction ?? null, ...extra });
+  const newKey = pos => `${state.bookId}|${foliate.posKey(pos)}`;
+  /** a new note on a selection: sel = {cfi, quote, chapter} (a live selection, or the one stored in a draft) */
+  async function selectionNote(sel, d = null) {
+    const draft = d ?? draftBase('selection', { key: newKey(sel.cfi), kind: 'new', pos: sel.cfi, quote: sel.quote, chapter: sel.chapter || state.location?.chapter || '' });
+    const r = await noteSheet({ title: 'Jauna piezīme', quote: sel.quote, comment: d?.comment ?? '', tags: d?.tags ?? [], baseline: { comment: '', tags: [] }, draft });
+    if (!r) return;
+    await addNote(sel, { type: r.comment || r.tags.length ? 'note' : 'highlight', comment: r.comment, tags: r.tags, ...(d ? { page: d.page, fraction: d.fraction, chapter: d.chapter } : {}) });
+    toast('Piezīme saglabāta');
+  }
   $('#sel-note').onclick = async () => {
     const sel = takeSelection(); if (!sel) return;
-    const r = await noteSheet({ title: 'Jauna piezīme', quote: sel.quote });
-    if (!r) return;
-    await addNote(sel, { type: r.comment || r.tags.length ? 'note' : 'highlight', comment: r.comment, tags: r.tags });
-    toast('Piezīme saglabāta');
+    await selectionNote(sel);
   };
-  // tap on a highlight → its note (edit / delete)
-  async function onAnnotation(cfi) {
-    const note = [...state.notes].reverse().find(n => foliate.posKey(n.pos) === foliate.posKey(cfi));
+  // tap on a highlight → its note (edit / delete); d = a draft of this edit
+  async function onAnnotation(cfi, d = null) {
+    const note = d ? state.notes.find(n => n.id === d.noteId) : [...state.notes].reverse().find(n => foliate.posKey(n.pos) === foliate.posKey(cfi));
     if (!note) return;
-    const r = await noteSheet({ title: 'Piezīme', quote: note.quote, comment: note.comment, tags: note.tags ?? [], canDelete: true });
+    const draft = d ?? draftBase('edit', { key: note.id, kind: 'edit', noteId: note.id, pos: note.pos, quote: note.quote, chapter: note.chapter, page: note.page, fraction: note.fraction });
+    const r = await noteSheet({ title: 'Piezīme', quote: note.quote, comment: d?.comment ?? note.comment, tags: d?.tags ?? note.tags ?? [],
+      baseline: { comment: note.comment, tags: note.tags ?? [] }, canDelete: true, draft });
     if (!r) return;
     if (r.delete) {
       await annotations.remove(note.id);
       state.notes = state.notes.filter(n => n !== note);
       if (!state.notes.some(n => foliate.posKey(n.pos) === foliate.posKey(note.pos))) { try { await state.engine?.removeHighlight(note.pos); } catch (e) { console.warn(e); } }
-      toast('Piezīme izdzēsta');
+      toast('Piezīme izdzēsta', { action: { label: 'Atsaukt', run: () => undoDelete(note) } });
     } else {
       Object.assign(note, await annotations.update(note.id, { comment: r.comment, tags: r.tags, type: r.comment || r.tags.length ? 'note' : 'highlight' }));
       toast('Piezīme saglabāta');
     }
     renderCount();
+  }
+  async function undoDelete(note) {
+    const back = await annotations.restore(note.id);
+    if (!back || state.notes.some(n => n.id === note.id)) return;
+    state.notes.push(back);
+    try { await state.engine?.addHighlight(back.pos); } catch (e) { console.warn(e); }
+    renderCount();
+    toast('Piezīme atjaunota');
   }
   state.onAnnotation = onAnnotation; // tests
   function renderCount() { $('#ncount').textContent = state.notes.length; }
@@ -181,19 +201,31 @@ export async function mount(el, route) {
     else if (NEXT.has(e.key) || e.key === ' ') { e.preventDefault(); state.engine?.next(); }
     else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); keyNote(); }
   }
-  async function keyNote() {
-    if (state.sel) { $('#sel-note').click(); return; }
+  async function keyNote(d = null) {
+    if (!d && state.sel) { $('#sel-note').click(); return; }
     // EPUB: the CFI of the screen; PDF: the page (no rectangles = nothing to highlight)
-    const pos = state.engine?.isPdf ? (state.location?.page ? { page: +state.location.page } : null) : state.location?.cfi;
+    const pos = d?.pos ?? (state.engine?.isPdf ? (state.location?.page ? { page: +state.location.page } : null) : state.location?.cfi);
     if (!pos) return;
-    const where = [state.location?.chapter, notePage() ? `lpp. ${notePage()}` : null].filter(Boolean).join(' · ');
-    const r = await noteSheet({ title: 'Piezīme lapai', where });
+    const page = d ? d.page : notePage(), chapter = d ? d.chapter : state.location?.chapter || '';
+    const where = [chapter, page ? `lpp. ${page}` : null].filter(Boolean).join(' · ');
+    const draft = d ?? draftBase('page', { key: newKey(pos), kind: 'new', pos });
+    const r = await noteSheet({ title: 'Piezīme lapai', where, comment: d?.comment ?? '', tags: d?.tags ?? [], baseline: { comment: '', tags: [] }, draft });
     if (!r || (!r.comment && !r.tags.length)) return;
-    const note = await annotations.add({ sourceId: state.bookId, type: 'note', pos, quote: '', chapter: state.location?.chapter || '', page: notePage(), fraction: state.location?.fraction ?? null, comment: r.comment, tags: r.tags });
+    const note = await annotations.add({ sourceId: state.bookId, type: 'note', pos, quote: '', chapter, page, fraction: d ? d.fraction : state.location?.fraction ?? null, comment: r.comment, tags: r.tags });
     state.notes.push(note);
     renderCount();
     toast('Piezīme saglabāta');
   }
+  /** reopen an unfinished note (library card, or the toast below) */
+  async function resumeDraft(d) {
+    if (d.what === 'edit') {
+      if (!state.notes.some(n => n.id === d.noteId)) { await drafts.remove(d.key); toast('Šī piezīme vairs nav – melnraksts atmests'); return; }
+      return onAnnotation(null, d);
+    }
+    if (d.what === 'selection') return selectionNote({ cfi: d.pos, quote: d.quote, chapter: d.chapter }, d);
+    return keyNote(d);
+  }
+  state.resumeDraft = resumeDraft;
   document.addEventListener('keydown', onKey);
   cleanups.push(() => document.removeEventListener('keydown', onKey));
   // taps on the reader outside the book iframe (margins/gaps); touches inside the iframe are handled by the
@@ -479,12 +511,14 @@ export async function mount(el, route) {
     state.prefs = isPdf ? { zoom: 'fit-page', ...(src.reader ?? {}) }
       : { font: await settings.get('readerFont'), lh: 1, margin: 1, hideScans: !!(await settings.get('readerHideScans')), ...(src.reader ?? {}) };
     if (isPdf) {
-      // PDF: Aa is the zoom only; a page note button for scans (nothing to select there)
+      // PDF: Aa is the zoom only
       $('#aa-text').hidden = true; $('#aa-zoom').hidden = false; $('#aa-title').textContent = 'Skats';
       $('#aa-btn').setAttribute('aria-label', 'Mērogs'); $('#aa-sheet').setAttribute('aria-label', 'Skats');
-      $('#page-note-btn').hidden = false;
-      $('#page-note-btn').onclick = () => { onUserAct(); keyNote(); };
     }
+    // "Piezīme lapai" (EPUB and PDF; on scans there is nothing to select)
+    $('#page-note-btn').hidden = false;
+    $('#page-note-btn').onclick = () => { onUserAct(); keyNote(); };
+    state.title = src.title;
     state.hideScans = !!state.prefs.hideScans;
     state.theme = (await settings.get('readerTheme')) || 'light';
     applyThemeChrome();
@@ -517,6 +551,11 @@ export async function mount(el, route) {
     setTimeout(() => { state.opened = true; }, 0);
     for (const n of state.notes) { try { await state.engine.addHighlight(n.pos); } catch (e) { console.warn('highlight', e); } }
     cleanups.push(() => { try { state.engine?.view?.close?.(); } catch {} state.engine?.view?.remove(); try { state.engine?.view?.book?.destroy?.(); } catch {} });
+    // an unfinished note of this book: reopen it (library card → &draft=) or offer it
+    const pending = await drafts.forSource(src.id);
+    const want = pending.find(d => d.key === route.query?.get('draft'));
+    if (want) setTimeout(() => resumeDraft(want), 0);
+    else if (pending.length) toast(`Nepabeigta piezīme · ${drafts.placeLabel(pending[0])}`, { ms: 8000, action: { label: 'Turpināt', run: () => resumeDraft(pending[0]) } });
     if (isPdf) { // the app theme can change while reading (Auto + system switch)
       const mq = matchMedia('(prefers-color-scheme: dark)'), onScheme = () => applyThemeChrome();
       mq.addEventListener('change', onScheme); cleanups.push(() => mq.removeEventListener('change', onScheme));
